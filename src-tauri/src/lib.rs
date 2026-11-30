@@ -1,0 +1,52 @@
+mod commands;
+mod db;
+mod engine;
+mod game;
+mod models;
+mod persona;
+mod store;
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use commands::AppState;
+use engine::search::Searcher;
+#[cfg(mobile)]
+use tauri::Manager;
+
+#[cfg(desktop)]
+fn db_path(_app: &tauri::App) -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("qunyinghui.db")))
+        .unwrap_or_else(|| PathBuf::from("qunyinghui.db"))
+}
+
+#[cfg(mobile)]
+fn db_path(app: &tauri::App) -> PathBuf {
+    app.path().app_data_dir().map(|dir| dir.join("qunyinghui.db")).unwrap_or_else(|_| PathBuf::from("qunyinghui.db"))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let conn = db::open(&db_path(app))?;
+            tauri::Manager::manage(app, AppState { conn: Mutex::new(conn), searcher: Mutex::new(Searcher::new(20)) });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::log_front,
+            commands::bootstrap,
+            commands::create_user,
+            commands::login,
+            commands::logout,
+            commands::session,
+            commands::start_game,
+            commands::play_move,
+            commands::ai_move,
+            commands::resign,
+        ])
+        .run(tauri::generate_context!())
+        .expect("群英會啟動失敗");
+}

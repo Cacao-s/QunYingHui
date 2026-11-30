@@ -1,0 +1,30 @@
+const invoke = (command, args) => window.__TAURI__.core.invoke(command, args);
+
+window.addEventListener('error', (event) => {
+  invoke('log_front', { level: 'error', message: `${event.message} @ ${event.filename}:${event.lineno}` }).catch(() => {});
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  invoke('log_front', { level: 'reject', message: String(event.reason) }).catch(() => {});
+});
+
+const API = {
+  bootstrap: () => invoke('bootstrap'),
+  createUser: (name, password) => invoke('create_user', { name, password: password || null }),
+  login: (userId, password) => invoke('login', { userId, password: password || null }),
+  logout: () => invoke('logout'),
+  session: () => invoke('session'),
+  startGame: (opponentId, color) => invoke('start_game', { opponentId, color }),
+  playMove: (from, to) => invoke('play_move', { from, to }),
+  aiMove: () => invoke('ai_move'),
+  resign: () => invoke('resign'),
+};
+
+let toastTimer = null;
+function toast(message) {
+  const node = document.getElementById('toast');
+  node.textContent = String(message);
+  node.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { node.hidden = true; }, 3200);
+}

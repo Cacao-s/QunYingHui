@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>群英會</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <section id="login-view" class="login" hidden>
+    <header class="login-head">
+      <h1>群英會</h1>
+      <p>與三國群雄對弈</p>
+    </header>
+
+    <div class="card" id="user-card">
+      <h2>選擇棋手</h2>
+      <ul id="user-list" class="user-list"></ul>
+      <p id="no-users" class="muted" hidden>還沒有棋手，先在下面報上名號。</p>
+      <form id="unlock-form" class="unlock" hidden>
+        <label>
+          <span id="unlock-label">密碼</span>
+          <input id="unlock-password" type="password" autocomplete="current-password">
+        </label>
+        <div class="row">
+          <button type="submit" class="primary">進入</button>
+          <button type="button" id="unlock-cancel">取消</button>
+        </div>
+        <p class="error" id="unlock-error"></p>
+      </form>
+    </div>
+
+    <form class="card" id="create-form">
+      <h2>新棋手</h2>
+      <label>
+        <span>名號</span>
+        <input name="name" maxlength="20" required autocomplete="nickname" placeholder="例如：阿斗">
+      </label>
+      <label>
+        <span>密碼 <small class="muted">（可不填；下次開啟會自動登入）</small></span>
+        <input name="password" type="password" autocomplete="new-password">
+      </label>
+      <button type="submit" class="primary">入座</button>
+      <p class="error" id="create-error"></p>
+    </form>
+  </section>
+
+  <section id="game-view" class="game-view" hidden>
+    <header class="topbar">
+      <span class="brand">群英會</span>
+      <span class="me">棋手 <b id="me-name"></b></span>
+      <button id="switch-user">切換棋手</button>
+    </header>
+
+    <main class="game">
+      <div class="board-wrap">
+        <svg id="board" viewBox="0 0 560 620" role="img" aria-label="象棋棋盤"></svg>
+      </div>
+
+      <aside class="panel">
+        <section class="card hero" id="hero-card"></section>
+
+        <section class="card">
+          <p id="status" class="status"></p>
+          <p id="ai-info" class="muted small"></p>
+          <div id="actions" class="row"></div>
+        </section>
+
+        <section class="card">
+          <h3>棋譜</h3>
+          <ol id="move-list" class="move-list"></ol>
+        </section>
+
+        <section class="card">
+          <h3>戰績</h3>
+          <div id="record"></div>
+        </section>
+      </aside>
+    </main>
+  </section>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="api.js"></script>
+  <script src="board.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
