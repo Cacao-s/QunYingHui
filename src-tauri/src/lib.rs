@@ -51,6 +51,8 @@ pub fn run() {
             commands::handicap_quote,
             commands::select_opponent,
             commands::select_seat,
+            commands::game_list,
+            commands::resume_game,
             commands::game_replay,
             commands::branch_from,
             commands::create_opponent,

@@ -79,8 +79,9 @@
           </div>
           <p class="error" id="account-error"></p>
         </form>
+        <button type="button" id="open-review" class="mini wide" aria-controls="review" aria-expanded="false">隆中對（棋局總覽）</button>
         <button type="button" id="open-chronicle" class="mini wide" aria-controls="chronicle" aria-expanded="false">竹帛錄（積分榜）</button>
-        <button type="button" id="reset-heroes" class="mini wide">還原所有 AI 分數</button>
+        <button type="button" id="reset-heroes" class="mini wide">還原棋手初始分數</button>
         <button type="button" id="to-login" class="mini wide">登入畫面／新增棋手</button>
         <button type="button" id="toggle-seats" class="mini wide seat-toggle" aria-controls="seat-panel" aria-expanded="false">點將出陣 ▾ <span id="seat-current" class="muted"></span></button>
         <div id="seat-panel" hidden>
@@ -157,6 +158,21 @@
             <thead><tr><th>名次</th><th>名號</th><th class="num">積分</th><th class="num">勝</th><th class="num">負</th><th class="num">和</th></tr></thead>
             <tbody id="chronicle-body"></tbody>
           </table>
+        </div>
+      </section>
+      <section id="review" class="chronicle card" role="dialog" aria-labelledby="review-title" hidden>
+        <div class="card-head">
+          <h2 id="review-title">隆中對</h2>
+          <button type="button" id="close-review" class="mini" aria-label="關閉">✕</button>
+        </div>
+        <p class="muted small">攤開全局，決定先回哪一盤、先看哪一盤。</p>
+        <div class="chronicle-scroll review-lists">
+          <h3>王粲覆局 <small class="muted">從舊局另開，不計分</small></h3>
+          <ul id="review-branch" class="review-list"></ul>
+          <h3>征途未竟 <small class="muted">還沒下完</small></h3>
+          <ul id="review-ongoing" class="review-list"></ul>
+          <h3>煮酒論戰 <small class="muted">下完的棋，點了重看</small></h3>
+          <ul id="review-done" class="review-list"></ul>
         </div>
       </section>
     </main>

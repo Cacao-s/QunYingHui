@@ -112,6 +112,7 @@ pub fn view(row: &GameRow, finished: Option<(&str, &str)>, ai: Option<AiInfo>) -
         ai_turn: finished.is_none() && pos.turn != row.player_color,
         seat: row.seat.clone(),
         handicap: row.handicap.clone(),
+        ranked: row.ranked,
         can_undo: finished.is_none() && can_undo(row),
         undo_count: row.undo_count,
         ai,
@@ -125,7 +126,7 @@ mod tests {
 
     #[test]
     fn counts_moves_made_by_player() {
-        let row = |color, n| GameRow { id: 1, opponent_id: "x".into(), player_color: color, moves: vec![0; n], undo_count: 0, mood: 0, seat: None, handicap: Vec::new() };
+        let row = |color, n| GameRow { id: 1, opponent_id: "x".into(), player_color: color, moves: vec![0; n], undo_count: 0, mood: 0, seat: None, handicap: Vec::new(), ranked: true };
         assert_eq!(player_moves(&row(RED, 0)), 0);
         assert_eq!(player_moves(&row(RED, 1)), 1);
         assert_eq!(player_moves(&row(BLACK, 1)), 0);
@@ -134,7 +135,7 @@ mod tests {
 
     #[test]
     fn undo_only_on_players_turn_after_a_player_move() {
-        let row = |color, n| GameRow { id: 1, opponent_id: "x".into(), player_color: color, moves: vec![0; n], undo_count: 0, mood: 0, seat: None, handicap: Vec::new() };
+        let row = |color, n| GameRow { id: 1, opponent_id: "x".into(), player_color: color, moves: vec![0; n], undo_count: 0, mood: 0, seat: None, handicap: Vec::new(), ranked: true };
         assert!(!can_undo(&row(RED, 0)));
         assert!(!can_undo(&row(RED, 1)));
         assert!(can_undo(&row(RED, 2)));

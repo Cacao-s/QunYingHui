@@ -8,7 +8,9 @@ use crate::game;
 use crate::persona;
 use crate::store::{self, Res};
 
-pub const FLOOR: f64 = 1000.0;
+pub const FLOOR: f64 = 0.0;
+pub const UNDO_PENALTY: f64 = 10.0;
+const UNDO_GAIN_SHARE: [f64; 5] = [1.0, 0.75, 0.5, 0.25, 0.0];
 const SCALE: f64 = 1000.0;
 const K: f64 = 100.0;
 const MARGIN_UNIT: f64 = 3000.0;
@@ -96,6 +98,15 @@ pub fn deltas(ours: f64, theirs: f64, f: &GameFacts) -> (f64, f64) {
     }
 }
 
+pub fn apply_takebacks(delta: f64, undo: i64) -> f64 {
+    if undo <= 0 {
+        return delta;
+    }
+    let share = UNDO_GAIN_SHARE[(undo as usize).min(UNDO_GAIN_SHARE.len() - 1)];
+    let kept = if delta > 0.0 { delta * share } else { delta };
+    kept - UNDO_PENALTY * undo as f64
+}
+
 fn is_decisive(reason: &str) -> bool {
     matches!(reason, "將死" | "困斃")
 }
@@ -103,10 +114,8 @@ fn is_decisive(reason: &str) -> bool {
 pub fn unranked_reason(game: &store::FinishedGame) -> Option<&'static str> {
     if game.seat.is_some() {
         Some("點將出陣")
-    } else if game.undo_count > 0 {
-        Some("悔棋")
     } else if !game.ranked {
-        Some("中途重下")
+        Some("王粲覆局")
     } else {
         None
     }
@@ -183,6 +192,7 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
             None => (our_rating, their_rating),
         };
         let (d_ours, d_theirs) = deltas(our_eff, their_eff, &facts);
+        let d_ours = apply_takebacks(d_ours, game.undo_count);
         let new_ours = (our_rating + d_ours).max(FLOOR);
         let new_theirs = (their_rating + d_theirs).max(FLOOR);
         game_deltas.insert(game.id, (new_ours - our_rating).round() as i32);
@@ -272,12 +282,31 @@ mod tests {
     }
 
     #[test]
-    fn takebacks_branches_and_ai_seats_are_unranked() {
+    fn takebacks_shrink_the_win_and_cost_ten_each() {
+        assert_eq!(apply_takebacks(80.0, 0), 80.0);
+        assert_eq!(apply_takebacks(80.0, 1), 50.0);
+        assert_eq!(apply_takebacks(80.0, 2), 20.0);
+        assert_eq!(apply_takebacks(80.0, 4), -40.0);
+        assert_eq!(apply_takebacks(-30.0, 2), -50.0);
+        let conn = db::open_in_memory().unwrap();
+        let user = store::create_user(&conn, "甲", None).unwrap();
+        let clean = store::create_game(&conn, user, "cao-cao", 1, None).unwrap();
+        store::finish_game(&conn, clean, &[], "win", "認輸").unwrap();
+        let clean_gain = compute(&conn).unwrap().game_deltas[&clean];
         let conn = db::open_in_memory().unwrap();
         let user = store::create_user(&conn, "甲", None).unwrap();
         let undone = store::create_game(&conn, user, "cao-cao", 1, None).unwrap();
         store::undo_moves(&conn, undone, &[]).unwrap();
         store::finish_game(&conn, undone, &[], "win", "認輸").unwrap();
+        let c = compute(&conn).unwrap();
+        assert!(!c.unranked.contains_key(&undone));
+        assert_eq!(c.game_deltas[&undone], (clean_gain as f64 * 0.75 - 10.0).round() as i32);
+    }
+
+    #[test]
+    fn branches_and_ai_seats_are_unranked() {
+        let conn = db::open_in_memory().unwrap();
+        let user = store::create_user(&conn, "甲", None).unwrap();
         let branched = store::create_game(&conn, user, "cao-cao", 1, None).unwrap();
         store::set_unranked(&conn, branched).unwrap();
         store::finish_game(&conn, branched, &[], "win", "認輸").unwrap();
@@ -285,8 +314,7 @@ mod tests {
         store::finish_game(&conn, seated, &[], "win", "劉禪投降").unwrap();
 
         let c = compute(&conn).unwrap();
-        assert_eq!(c.unranked[&undone], "悔棋");
-        assert_eq!(c.unranked[&branched], "中途重下");
+        assert_eq!(c.unranked[&branched], "王粲覆局");
         assert_eq!(c.unranked[&seated], "點將出陣");
         assert!(c.game_deltas.is_empty());
         let cao = c.entries.iter().find(|e| e.id == "cao-cao").unwrap();

@@ -240,6 +240,13 @@ button.wide { width: 100%; margin-top: 12px; }
 .tag.account { background: var(--muted); }
 .tag.figure { background: var(--accent); }
 .delta { font-weight: 700; font-variant-numeric: tabular-nums; }
+.review-lists h3 { margin: 12px 0 6px; font-family: "KaiTi", "BiauKai", "STKaiti", serif; font-size: 18px; color: var(--accent); }
+.review-lists h3 small { font-family: inherit; font-size: 12px; font-weight: 400; }
+.review-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.review-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
+.review-item .review-text { flex: 1; min-width: 0; }
+.review-empty { color: var(--muted); font-size: 13px; padding: 4px 0; }
+.speed button.active { border-color: var(--accent); color: var(--accent); }
 .delta.up { color: var(--win); }
 .delta.down { color: var(--loss); }
 .menu-backdrop { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, 0.25); }
