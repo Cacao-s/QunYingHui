@@ -92,6 +92,14 @@ fn migrate(conn: &Connection) -> Result<()> {
         conn.execute_batch("ALTER TABLE users ADD COLUMN current_seat TEXT; ALTER TABLE games ADD COLUMN seat TEXT;")?;
         conn.pragma_update(None, "user_version", 4)?;
     }
+    if version < 5 {
+        conn.execute_batch("ALTER TABLE games ADD COLUMN handicap TEXT NOT NULL DEFAULT '';")?;
+        conn.pragma_update(None, "user_version", 5)?;
+    }
+    if version < 6 {
+        conn.execute_batch("ALTER TABLE games ADD COLUMN ranked INTEGER NOT NULL DEFAULT 1;")?;
+        conn.pragma_update(None, "user_version", 6)?;
+    }
     Ok(())
 }
 
@@ -112,7 +120,7 @@ mod tests {
         let (undo, mood): (i64, i64) = conn.query_row("SELECT undo_count, mood FROM games", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((undo, mood), (0, 0));
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 6);
         prepare(&conn).unwrap();
     }
 }

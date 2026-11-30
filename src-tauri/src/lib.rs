@@ -45,6 +45,7 @@ pub fn run() {
             commands::logout,
             commands::session,
             commands::chronicle,
+            commands::handicap_quote,
             commands::select_opponent,
             commands::select_seat,
             commands::game_replay,

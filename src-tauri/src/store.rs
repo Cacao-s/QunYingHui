@@ -129,7 +129,7 @@ pub fn current_user(conn: &Connection) -> Res<Option<UserView>> {
     }
 }
 
-const GAME_SELECT: &str = "SELECT id, opponent_id, player_color, moves, undo_count, mood, seat FROM games";
+const GAME_SELECT: &str = "SELECT id, opponent_id, player_color, moves, undo_count, mood, seat, handicap FROM games";
 
 fn map_game(r: &rusqlite::Row) -> rusqlite::Result<GameRow> {
     Ok(GameRow {
@@ -140,6 +140,7 @@ fn map_game(r: &rusqlite::Row) -> rusqlite::Result<GameRow> {
         undo_count: r.get(4)?,
         mood: r.get(5)?,
         seat: r.get(6)?,
+        handicap: decode_squares(&r.get::<_, String>(7)?),
     })
 }
 
@@ -164,9 +165,9 @@ pub fn ongoing_opponents(conn: &Connection, user_id: i64, seat: Option<&str>) ->
 }
 
 pub fn finished_game(conn: &Connection, user_id: i64, id: i64) -> Res<Option<(GameRow, String, String, String)>> {
-    let sql = "SELECT id, opponent_id, player_color, moves, undo_count, mood, seat, result, COALESCE(reason, ''), COALESCE(ended_at, '')
+    let sql = "SELECT id, opponent_id, player_color, moves, undo_count, mood, seat, handicap, result, COALESCE(reason, ''), COALESCE(ended_at, '')
                FROM games WHERE user_id = ?1 AND id = ?2 AND result IS NOT NULL";
-    conn.query_row(sql, params![user_id, id], |r| Ok((map_game(r)?, r.get(7)?, r.get(8)?, r.get(9)?)))
+    conn.query_row(sql, params![user_id, id], |r| Ok((map_game(r)?, r.get(8)?, r.get(9)?, r.get(10)?)))
         .optional()
         .map_err(err)
 }
@@ -211,6 +212,24 @@ pub fn delete_unfinished(conn: &Connection, user_id: i64, opponent_id: &str) -> 
         params![user_id, opponent_id],
     )
     .map_err(err)?;
+    Ok(())
+}
+
+pub fn encode_squares(squares: &[usize]) -> String {
+    squares.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" ")
+}
+
+fn decode_squares(raw: &str) -> Vec<usize> {
+    raw.split_whitespace().filter_map(|s| s.parse().ok()).collect()
+}
+
+pub fn set_unranked(conn: &Connection, id: i64) -> Res<()> {
+    conn.execute("UPDATE games SET ranked = 0 WHERE id = ?1", [id]).map_err(err)?;
+    Ok(())
+}
+
+pub fn set_handicap(conn: &Connection, id: i64, squares: &[usize]) -> Res<()> {
+    conn.execute("UPDATE games SET handicap = ?1 WHERE id = ?2", params![encode_squares(squares), id]).map_err(err)?;
     Ok(())
 }
 
@@ -290,12 +309,14 @@ pub struct FinishedGame {
     pub reason: String,
     pub moves: Vec<u16>,
     pub undo_count: i64,
+    pub handicap: Vec<usize>,
+    pub ranked: bool,
 }
 
 pub fn finished_all(conn: &Connection) -> Res<Vec<FinishedGame>> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, user_id, opponent_id, seat, player_color, result, COALESCE(reason, ''), moves, undo_count
+            "SELECT id, user_id, opponent_id, seat, player_color, result, COALESCE(reason, ''), moves, undo_count, handicap, ranked
              FROM games WHERE result IS NOT NULL ORDER BY ended_at, id",
         )
         .map_err(err)?;
@@ -311,6 +332,8 @@ pub fn finished_all(conn: &Connection) -> Res<Vec<FinishedGame>> {
                 reason: r.get(6)?,
                 moves: decode_moves(&r.get::<_, String>(7)?),
                 undo_count: r.get(8)?,
+                handicap: decode_squares(&r.get::<_, String>(9)?),
+                ranked: r.get(10)?,
             })
         })
         .map_err(err)?;
@@ -401,6 +424,7 @@ pub fn recent_games(conn: &Connection, user_id: i64, limit: i64) -> Res<Vec<Game
                 seat: r.get(8)?,
                 ended_at: r.get(6)?,
                 delta: None,
+                unranked: None,
             })
         })
         .map_err(err)?;

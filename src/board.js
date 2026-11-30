@@ -63,6 +63,18 @@ const Board = (() => {
       }
     }
 
+    for (const square of opts.ghosts || []) {
+      const piece = START[square];
+      const [r, c] = display(square, flipped);
+      const red = piece > 0;
+      const name = (red ? RED_NAMES : BLACK_NAMES)[Math.abs(piece)];
+      parts.push(
+        `<g class="piece ghost ${red ? 'red' : 'black'}" transform="translate(${x(c)} ${y(r)})">` +
+          '<circle class="disc" r="26"/><circle class="ring" r="21.5"/>' +
+          `<text dy="0.36em">${name}</text></g>`,
+      );
+    }
+
     board.forEach((piece, square) => {
       if (!piece) return;
       const [r, c] = display(square, flipped);

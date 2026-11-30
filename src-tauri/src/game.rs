@@ -8,8 +8,29 @@ pub struct Ending {
     pub reason: &'static str,
 }
 
-pub fn replay(moves: &[u16]) -> Res<Position> {
-    let mut pos = Position::start();
+pub fn validate_handicap(squares: &[usize]) -> Res<Option<i8>> {
+    let mut side = None;
+    for (i, &s) in squares.iter().enumerate() {
+        if s >= 90 || squares[..i].contains(&s) {
+            return Err("讓子設定不正確".into());
+        }
+        let p = START[s];
+        if p == 0 || p.abs() == KING {
+            return Err("帥（將）不能讓".into());
+        }
+        if *side.get_or_insert(p.signum()) != p.signum() {
+            return Err("只能由一方讓子".into());
+        }
+    }
+    Ok(side)
+}
+
+pub fn handicap_side(squares: &[usize]) -> Option<i8> {
+    squares.first().map(|&s| START[s].signum()).filter(|&side| side != 0)
+}
+
+pub fn replay(handicap: &[usize], moves: &[u16]) -> Res<Position> {
+    let mut pos = Position::start_without(handicap);
     for &m in moves {
         if !pos.legal_moves().contains(&m) {
             return Err("棋譜資料毀損，無法還原這盤棋".into());
@@ -64,7 +85,7 @@ pub fn can_undo(row: &GameRow) -> bool {
 }
 
 pub fn view(row: &GameRow, finished: Option<(&str, &str)>, ai: Option<AiInfo>) -> Res<GameView> {
-    let mut pos = Position::start();
+    let mut pos = Position::start_without(&row.handicap);
     let mut moves = Vec::with_capacity(row.moves.len());
     for &m in &row.moves {
         moves.push(MoveView { from: from_sq(m), to: to_sq(m), text: notation::chinese(&pos, m) });
@@ -90,6 +111,7 @@ pub fn view(row: &GameRow, finished: Option<(&str, &str)>, ai: Option<AiInfo>) -
         reason: finished.map(|(_, r)| r.to_string()),
         ai_turn: finished.is_none() && pos.turn != row.player_color,
         seat: row.seat.clone(),
+        handicap: row.handicap.clone(),
         can_undo: finished.is_none() && can_undo(row),
         undo_count: row.undo_count,
         ai,
@@ -103,7 +125,7 @@ mod tests {
 
     #[test]
     fn counts_moves_made_by_player() {
-        let row = |color, n| GameRow { id: 1, opponent_id: "x".into(), player_color: color, moves: vec![0; n], undo_count: 0, mood: 0, seat: None };
+        let row = |color, n| GameRow { id: 1, opponent_id: "x".into(), player_color: color, moves: vec![0; n], undo_count: 0, mood: 0, seat: None, handicap: Vec::new() };
         assert_eq!(player_moves(&row(RED, 0)), 0);
         assert_eq!(player_moves(&row(RED, 1)), 1);
         assert_eq!(player_moves(&row(BLACK, 1)), 0);
@@ -112,7 +134,7 @@ mod tests {
 
     #[test]
     fn undo_only_on_players_turn_after_a_player_move() {
-        let row = |color, n| GameRow { id: 1, opponent_id: "x".into(), player_color: color, moves: vec![0; n], undo_count: 0, mood: 0, seat: None };
+        let row = |color, n| GameRow { id: 1, opponent_id: "x".into(), player_color: color, moves: vec![0; n], undo_count: 0, mood: 0, seat: None, handicap: Vec::new() };
         assert!(!can_undo(&row(RED, 0)));
         assert!(!can_undo(&row(RED, 1)));
         assert!(can_undo(&row(RED, 2)));
@@ -123,7 +145,20 @@ mod tests {
 
     #[test]
     fn replay_rejects_illegal_history() {
-        assert!(replay(&[mv(0, 1)]).is_err());
-        assert!(replay(&[mv(70, 67)]).is_ok());
+        assert!(replay(&[], &[mv(0, 1)]).is_err());
+        assert!(replay(&[], &[mv(70, 67)]).is_ok());
+    }
+
+    #[test]
+    fn handicap_rules() {
+        assert_eq!(validate_handicap(&[81]).unwrap(), Some(RED));
+        assert_eq!(validate_handicap(&[]).unwrap(), None);
+        assert!(validate_handicap(&[85]).is_err());
+        assert!(validate_handicap(&[81, 0]).is_err());
+        assert!(validate_handicap(&[81, 81]).is_err());
+        assert!(validate_handicap(&[40]).is_err());
+        assert_eq!(handicap_side(&[1]), Some(BLACK));
+        let pos = replay(&[81], &[mv(70, 67)]).unwrap();
+        assert_eq!(pos.sq[81], 0);
     }
 }

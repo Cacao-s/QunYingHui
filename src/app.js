@@ -11,6 +11,7 @@ const state = {
   deleteArmed: null,
   line: null,
   replay: null,
+  setup: null,
 };
 
 const RESULT_TEXT = { win: '勝', loss: '負', draw: '和' };
@@ -144,6 +145,7 @@ function applySession(session) {
   state.resignArmed = false;
   state.replay = null;
   state.line = null;
+  state.setup = null;
 }
 
 async function enterGame() {
@@ -182,6 +184,62 @@ function canRestart() {
   return !game || game.finished || (!thinking() && playerMoveCount(game) === 0);
 }
 
+const PIECE_NAMES = { 2: '士', 3: '象', 4: '馬', 5: '車', 6: '炮', 7: '兵' };
+const COUNT_WORDS = ['', '單', '雙', '三', '四', '五'];
+
+function handicapLabel(squares) {
+  const counts = {};
+  for (const s of squares) {
+    const kind = Math.abs(Board.START[s]);
+    counts[kind] = (counts[kind] || 0) + 1;
+  }
+  return [5, 6, 4, 2, 3, 7].filter((k) => counts[k]).map((k) => `${COUNT_WORDS[counts[k]] || counts[k]}${PIECE_NAMES[k]}`).join('、');
+}
+
+function handicapGiver(squares) {
+  return squares.length ? Math.sign(Board.START[squares[0]]) : 0;
+}
+
+function handicapText(squares, playerColor, oursName, theirsName) {
+  if (!squares || !squares.length) return '';
+  const giver = handicapGiver(squares) === playerColor ? oursName : theirsName;
+  return `讓子：${giver}讓${handicapLabel(squares)}`;
+}
+
+function setupGiverColor() {
+  const s = state.setup;
+  return s.giver === 'ours' ? s.color : -s.color;
+}
+
+function openSetup() {
+  state.setup = { color: 1, giver: 'ours', squares: [], rating: 0 };
+  render();
+}
+
+function updateSetup(change) {
+  const s = state.setup;
+  const resetsSquares = ('color' in change && change.color !== s.color) || ('giver' in change && change.giver !== s.giver);
+  Object.assign(s, change);
+  if (resetsSquares) {
+    s.squares = [];
+    s.rating = 0;
+  }
+  render();
+}
+
+async function toggleHandicap(square) {
+  const s = state.setup;
+  const piece = Board.START[square];
+  if (!piece || Math.abs(piece) === 1 || Math.sign(piece) !== setupGiverColor()) return;
+  s.squares = s.squares.includes(square) ? s.squares.filter((q) => q !== square) : [...s.squares, square];
+  try {
+    s.rating = (await API.handicapQuote(s.squares)).rating;
+  } catch (error) {
+    toast(error);
+  }
+  render();
+}
+
 function playerMoveCount(game) {
   const first = game.player_color === 1 ? 0 : 1;
   return Math.floor((game.moves.length + 1 - first) / 2);
@@ -215,6 +273,11 @@ function legalTargets(from) {
 }
 
 $('board').addEventListener('click', async (event) => {
+  if (state.setup) {
+    const square = Board.squareAt($('board'), event, state.setup.color === -1);
+    if (square != null) toggleHandicap(square);
+    return;
+  }
   if (!playable()) return;
   const game = state.game;
   const square = Board.squareAt($('board'), event, game.player_color === -1);
@@ -275,10 +338,11 @@ async function aiTurn(gameId, forSeat = false) {
   else renderSidebar();
 }
 
-async function startGame(color) {
+async function startGame(color, handicap = []) {
   try {
     state.line = null;
-    accept(await API.startGame(currentId(), color));
+    state.setup = null;
+    accept(await API.startGame(currentId(), color, handicap));
     state.selected = null;
     state.resignArmed = false;
     render();
@@ -492,6 +556,7 @@ async function deleteOpponent(id) {
 async function openReplay(gameId) {
   try {
     const view = await API.gameReplay(gameId);
+    state.setup = null;
     state.replay = { view, step: view.moves.length };
     state.selected = null;
     render();
@@ -528,6 +593,15 @@ function render() {
 }
 
 function renderBoard() {
+  const s = state.setup;
+  if (s) {
+    const board = Board.START.map((p, sq) => (s.squares.includes(sq) ? 0 : p));
+    Board.render($('board'), { board, flipped: s.color === -1, ghosts: s.squares });
+    $('board').classList.remove('waiting');
+    $('board').classList.add('setup');
+    return;
+  }
+  $('board').classList.remove('setup');
   const r = state.replay;
   if (r) {
     const move = r.step > 0 ? r.view.moves[r.step - 1] : null;
@@ -641,7 +715,8 @@ function renderStatus() {
   if (r) {
     const ours = r.view.seat ? `${persona(r.view.seat).name}（我方）` : state.session.user.name;
     const result = { win: `${ours}勝`, loss: `${persona(r.view.opponent_id).name}（對手）勝`, draw: '和棋' }[r.view.result];
-    status.textContent = `棋譜重播：${result}（${r.view.reason}）`;
+    const odds = handicapText(r.view.handicap, r.view.player_color, ours.replace('（我方）', ''), persona(r.view.opponent_id).name);
+    status.textContent = `棋譜重播：${result}（${r.view.reason}）${odds ? `　${odds}` : ''}`;
     $('ai-info').textContent = `第 ${r.step} / ${r.view.moves.length} 步${r.step ? `：${r.view.moves[r.step - 1].text}` : '（開局）'}`;
     return;
   }
@@ -649,6 +724,15 @@ function renderStatus() {
   const hero = currentHero();
   let info = '';
   const sideName = (color) => (color === 1 ? '紅' : '黑');
+  if (state.setup) {
+    const st = state.setup;
+    const giverName = st.giver === 'ours' ? seatName() : hero.name;
+    status.textContent = st.squares.length
+      ? `讓子設定：${giverName}讓${handicapLabel(st.squares)}（約等於 ${st.rating} 分積分差）`
+      : `讓子設定：點棋盤上${giverName}（${sideName(setupGiverColor())}方）的棋子拿掉，再點一次放回`;
+    $('ai-info').textContent = '讓得剛好五五波時，輸贏的分數起伏最大；帥將不能讓。';
+    return;
+  }
   if (!game) {
     status.textContent = seatMode()
       ? `${seatName()}代${state.session.user.name}上陣，選先後手。`
@@ -676,6 +760,10 @@ function renderStatus() {
     const score = Math.abs(game.ai.score) > 29000 ? (game.ai.score > 0 ? '已算到殺棋' : '自知必敗') : `評估 ${game.ai.score > 0 ? '+' : ''}${game.ai.score}`;
     info = `上一步：算到第 ${game.ai.depth} 層，${(game.ai.nodes / 10000).toFixed(0)} 萬個局面，${score}`;
   }
+  const notes = [];
+  if (game && game.handicap && game.handicap.length) notes.push(handicapText(game.handicap, game.player_color, seatName(), hero.name));
+  if (game && game.undo_count > 0) notes.push('已悔棋：這盤不計入竹帛錄');
+  if (notes.length) info = [notes.join('；'), info].filter(Boolean).join('　');
   $('ai-info').textContent = info;
 }
 
@@ -704,6 +792,25 @@ function renderActions() {
   }
   const game = state.game;
   const buttons = [];
+  if (state.setup) {
+    const st = state.setup;
+    const pick = (label, active, onclick) => el('button', { class: active ? 'primary' : '', onclick }, label);
+    actions.replaceChildren(
+      el('div', { class: 'row' },
+        pick(`${seatName()}執紅`, st.color === 1, () => updateSetup({ color: 1 })),
+        pick(`${seatName()}執黑`, st.color === -1, () => updateSetup({ color: -1 })),
+      ),
+      el('div', { class: 'row' },
+        pick(`${seatName()}讓子`, st.giver === 'ours', () => updateSetup({ giver: 'ours' })),
+        pick(`${currentHero().name}讓子`, st.giver === 'theirs', () => updateSetup({ giver: 'theirs' })),
+      ),
+      el('div', { class: 'row' },
+        el('button', { class: 'primary', onclick: () => startGame(st.color, st.squares) }, st.squares.length ? '開始讓子對局' : '開始（不讓子）'),
+        el('button', { onclick: () => { state.setup = null; render(); } }, '取消'),
+      ),
+    );
+    return;
+  }
   if (seatMode() && game && !game.finished) {
     const next = el('button', { class: 'primary', onclick: step }, '下一步');
     next.disabled = thinking();
@@ -714,13 +821,14 @@ function renderActions() {
     buttons.push(
       el('button', { class: buttons.length ? '' : 'primary', onclick: () => startGame(1) }, `${who}執紅先手`),
       el('button', { onclick: () => startGame(-1) }, `${who}執黑後手`),
+      el('button', { onclick: openSetup }, '讓子…'),
     );
   } else if (seatMode()) {
     const end = el('button', { class: state.resignArmed ? 'danger' : '', onclick: resign }, state.resignArmed ? '確定結束？' : '結束這盤');
     end.disabled = thinking();
     buttons.push(end);
   } else {
-    const undo = el('button', { onclick: undoMove }, game.undo_count ? `悔棋（已 ${game.undo_count} 次）` : '悔棋');
+    const undo = el('button', { onclick: undoMove, title: '悔棋後這盤不計入竹帛錄' }, game.undo_count ? `悔棋（已 ${game.undo_count} 次）` : '悔棋');
     undo.disabled = thinking() || !game.can_undo;
     const resignButton = el('button', { class: state.resignArmed ? 'danger' : '', onclick: resign }, state.resignArmed ? '確定認輸？' : '認輸');
     resignButton.disabled = thinking();
@@ -769,6 +877,7 @@ function renderRecord() {
             el('span', { class: `badge ${g.result}` }, RESULT_TEXT[g.result]),
             ` ${g.seat ? `${persona(g.seat).name}代下 對 ` : ''}${persona(g.opponent_id).name} · ${g.player_color === 1 ? '執紅' : '執黑'} · ${g.reason} · ${Math.ceil(g.plies / 2)} 回合${g.undo_count ? ` · 悔棋 ${g.undo_count} 次` : ''}`,
             g.delta != null ? el('span', { class: `delta ${g.delta >= 0 ? 'up' : 'down'}` }, ` ${g.delta >= 0 ? '+' : '−'}${Math.abs(g.delta)}`) : null,
+            g.unranked ? el('span', { class: 'unranked' }, ` 不計分（${g.unranked}）`) : null,
             el('small', { class: 'muted' }, ` ${g.ended_at.slice(5, 16)}`),
           ),
         ),

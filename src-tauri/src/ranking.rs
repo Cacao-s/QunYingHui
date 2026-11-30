@@ -4,6 +4,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::engine::board::Position;
+use crate::game;
 use crate::persona;
 use crate::store::{self, Res};
 
@@ -14,6 +15,7 @@ const K: f64 = 100.0;
 const MARGIN_UNIT: f64 = 3000.0;
 const QUICK_PLIES: usize = 80;
 const LONG_PLIES: usize = 160;
+pub const HANDICAP_RATING: [f64; 8] = [0.0, 0.0, 190.0, 40.0, 640.0, 1600.0, 730.0, 60.0];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ChronicleEntry {
@@ -32,7 +34,6 @@ pub struct GameFacts {
     pub margin: i32,
     pub decisive: bool,
     pub plies: usize,
-    pub undo: i64,
 }
 
 pub fn account_id(user_id: i64) -> String {
@@ -43,13 +44,16 @@ pub fn hero_start(calc: u8, blunder: u8) -> f64 {
     1500.0 + (calc as f64 * 2.0 + (5 - blunder.min(5)) as f64) * 170.0
 }
 
+pub fn handicap_rating(squares: &[usize]) -> f64 {
+    squares.iter().map(|&s| HANDICAP_RATING[crate::engine::board::START[s].unsigned_abs() as usize]).sum()
+}
+
 pub fn expected(ours: f64, theirs: f64) -> f64 {
     1.0 / (1.0 + 10f64.powf((theirs - ours) / SCALE))
 }
 
 pub fn deltas(ours: f64, theirs: f64, f: &GameFacts) -> (f64, f64) {
     let e = expected(ours, theirs);
-    let undo_factor = 0.9f64.powi(f.undo as i32).max(0.5);
     if f.outcome == 0.5 {
         let d = K * (0.5 - e);
         return (d, -d);
@@ -63,9 +67,9 @@ pub fn deltas(ours: f64, theirs: f64, f: &GameFacts) -> (f64, f64) {
     let winner_expected = if we_won { e } else { 1.0 - e };
     let base = K * (1.0 - winner_expected);
     if we_won {
-        (base * quality * undo_factor, -base * severity)
+        (base * quality, -base * severity)
     } else {
-        (-base * severity * (2.0 - undo_factor), base * quality)
+        (-base * severity, base * quality)
     }
 }
 
@@ -73,9 +77,22 @@ fn is_decisive(reason: &str) -> bool {
     matches!(reason, "將死" | "困斃")
 }
 
+pub fn unranked_reason(game: &store::FinishedGame) -> Option<&'static str> {
+    if game.seat.is_some() {
+        Some("AI 代下")
+    } else if game.undo_count > 0 {
+        Some("悔棋")
+    } else if !game.ranked {
+        Some("中途重下")
+    } else {
+        None
+    }
+}
+
 pub struct Chronicle {
     pub entries: Vec<ChronicleEntry>,
     pub game_deltas: HashMap<i64, i32>,
+    pub unranked: HashMap<i64, &'static str>,
 }
 
 pub fn compute(conn: &Connection) -> Res<Chronicle> {
@@ -94,13 +111,18 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
     }
 
     let mut game_deltas = HashMap::new();
+    let mut unranked = HashMap::new();
     for game in store::finished_all(conn)? {
-        let ours = game.seat.clone().unwrap_or_else(|| account_id(game.user_id));
-        let theirs = game.opponent_id.clone();
-        if ours == theirs || !entries.contains_key(&ours) || !entries.contains_key(&theirs) {
+        if let Some(reason) = unranked_reason(&game) {
+            unranked.insert(game.id, reason);
             continue;
         }
-        let mut pos = Position::start();
+        let ours = account_id(game.user_id);
+        let theirs = game.opponent_id.clone();
+        if !entries.contains_key(&ours) || !entries.contains_key(&theirs) {
+            continue;
+        }
+        let mut pos = Position::start_without(&game.handicap);
         for &m in &game.moves {
             pos.make(m);
         }
@@ -114,10 +136,15 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
             margin: pos.material * game.player_color as i32,
             decisive: is_decisive(&game.reason),
             plies: game.moves.len(),
-            undo: if game.seat.is_some() { 0 } else { game.undo_count },
         };
         let (our_rating, their_rating) = (entries[&ours].1, entries[&theirs].1);
-        let (d_ours, d_theirs) = deltas(our_rating, their_rating, &facts);
+        let offset = handicap_rating(&game.handicap);
+        let (our_eff, their_eff) = match game::handicap_side(&game.handicap) {
+            Some(giver) if giver == game.player_color => (our_rating - offset, their_rating),
+            Some(_) => (our_rating, their_rating - offset),
+            None => (our_rating, their_rating),
+        };
+        let (d_ours, d_theirs) = deltas(our_eff, their_eff, &facts);
         let new_ours = (our_rating + d_ours).max(FLOOR);
         let new_theirs = (their_rating + d_theirs).max(FLOOR);
         game_deltas.insert(game.id, (new_ours - our_rating).round() as i32);
@@ -140,7 +167,7 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
         })
         .collect();
     list.sort_by(|a, b| b.rating.cmp(&a.rating).then_with(|| a.name.cmp(&b.name)));
-    Ok(Chronicle { entries: list, game_deltas })
+    Ok(Chronicle { entries: list, game_deltas, unranked })
 }
 
 #[cfg(test)]
@@ -149,7 +176,13 @@ mod tests {
     use crate::db;
 
     fn facts(outcome: f64) -> GameFacts {
-        GameFacts { outcome, margin: 0, decisive: false, plies: 120, undo: 0 }
+        GameFacts { outcome, margin: 0, decisive: false, plies: 120 }
+    }
+
+    fn finished(conn: &Connection, user: i64, opponent: &str, result: &str) -> i64 {
+        let g = store::create_game(conn, user, opponent, 1, None).unwrap();
+        store::finish_game(conn, g, &[], result, "認輸").unwrap();
+        g
     }
 
     #[test]
@@ -166,7 +199,7 @@ mod tests {
     #[test]
     fn winning_well_earns_more_and_losing_badly_costs_more() {
         let plain = deltas(3000.0, 3000.0, &facts(1.0));
-        let crushing = deltas(3000.0, 3000.0, &GameFacts { outcome: 1.0, margin: 900, decisive: true, plies: 50, undo: 0 });
+        let crushing = deltas(3000.0, 3000.0, &GameFacts { outcome: 1.0, margin: 900, decisive: true, plies: 50 });
         assert!(crushing.0 > plain.0);
         assert!(crushing.1 < plain.1);
         let resisted = deltas(3000.0, 3000.0, &GameFacts { plies: 200, ..facts(0.0) });
@@ -174,13 +207,64 @@ mod tests {
     }
 
     #[test]
-    fn takebacks_cost_points() {
-        let clean = deltas(3000.0, 3000.0, &facts(1.0)).0;
-        let undone = deltas(3000.0, 3000.0, &GameFacts { undo: 3, ..facts(1.0) }).0;
-        assert!(undone < clean && undone >= clean * 0.5);
-        let clean_loss = deltas(3000.0, 3000.0, &facts(0.0)).0;
-        let undone_loss = deltas(3000.0, 3000.0, &GameFacts { undo: 3, ..facts(0.0) }).0;
-        assert!(undone_loss < clean_loss);
+    fn giving_a_handicap_raises_the_win_and_softens_the_loss() {
+        let rook = handicap_rating(&[81]);
+        let plain_win = deltas(3000.0, 1832.0, &facts(1.0)).0;
+        let plain_loss = deltas(3000.0, 1832.0, &facts(0.0)).0;
+        let odds_win = deltas(3000.0 - rook, 1832.0, &facts(1.0)).0;
+        let odds_loss = deltas(3000.0 - rook, 1832.0, &facts(0.0)).0;
+        assert!(odds_win > plain_win && odds_loss > plain_loss);
+        let receiver_win = deltas(1832.0, 3000.0 - rook, &facts(1.0)).0;
+        assert!(receiver_win < deltas(1832.0, 3000.0, &facts(1.0)).0);
+    }
+
+    #[test]
+    fn handicap_cannot_be_farmed_when_the_odds_are_right() {
+        let rook = handicap_rating(&[81]);
+        let (mine, theirs) = (3000.0, 1832.0);
+        let p = expected(mine - rook, theirs);
+        let win = deltas(mine - rook, theirs, &facts(1.0)).0;
+        let loss = deltas(mine - rook, theirs, &facts(0.0)).0;
+        let average = p * win + (1.0 - p) * loss;
+        assert!(average.abs() < 1.0, "average per game {average}");
+    }
+
+    #[test]
+    fn takebacks_branches_and_ai_seats_are_unranked() {
+        let conn = db::open_in_memory().unwrap();
+        let user = store::create_user(&conn, "甲", None).unwrap();
+        let undone = store::create_game(&conn, user, "cao-cao", 1, None).unwrap();
+        store::undo_moves(&conn, undone, &[]).unwrap();
+        store::finish_game(&conn, undone, &[], "win", "認輸").unwrap();
+        let branched = store::create_game(&conn, user, "cao-cao", 1, None).unwrap();
+        store::set_unranked(&conn, branched).unwrap();
+        store::finish_game(&conn, branched, &[], "win", "認輸").unwrap();
+        let seated = store::create_game(&conn, user, "liu-shan", 1, Some("cao-cao")).unwrap();
+        store::finish_game(&conn, seated, &[], "win", "劉禪投降").unwrap();
+
+        let c = compute(&conn).unwrap();
+        assert_eq!(c.unranked[&undone], "悔棋");
+        assert_eq!(c.unranked[&branched], "中途重下");
+        assert_eq!(c.unranked[&seated], "AI 代下");
+        assert!(c.game_deltas.is_empty());
+        let cao = c.entries.iter().find(|e| e.id == "cao-cao").unwrap();
+        assert_eq!((cao.wins, cao.losses, cao.rating), (0, 0, hero_start(5, 0) as i32));
+    }
+
+    #[test]
+    fn handicap_game_changes_the_gain() {
+        let conn = db::open_in_memory().unwrap();
+        let user = store::create_user(&conn, "甲", None).unwrap();
+        let plain = finished(&conn, user, "guan-yu", "win");
+        let plain_gain = compute(&conn).unwrap().game_deltas[&plain];
+
+        let conn = db::open_in_memory().unwrap();
+        let user = store::create_user(&conn, "甲", None).unwrap();
+        let given = store::create_game(&conn, user, "guan-yu", 1, None).unwrap();
+        store::set_handicap(&conn, given, &[81]).unwrap();
+        store::finish_game(&conn, given, &[], "win", "認輸").unwrap();
+        let given_gain = compute(&conn).unwrap().game_deltas[&given];
+        assert!(given_gain > plain_gain, "{given_gain} vs {plain_gain}");
     }
 
     #[test]
@@ -190,24 +274,15 @@ mod tests {
     }
 
     #[test]
-    fn mirror_games_do_not_count_and_hero_is_one_entity() {
+    fn hero_is_one_entity_across_accounts() {
         let conn = db::open_in_memory().unwrap();
-        let user = store::create_user(&conn, "甲", None).unwrap();
-        let mirror = store::create_game(&conn, user, "cao-cao", 1, Some("cao-cao")).unwrap();
-        store::finish_game(&conn, mirror, &[], "win", "認輸").unwrap();
-        let human = store::create_game(&conn, user, "cao-cao", 1, None).unwrap();
-        store::finish_game(&conn, human, &[], "win", "認輸").unwrap();
-        let seated = store::create_game(&conn, user, "liu-shan", 1, Some("cao-cao")).unwrap();
-        store::finish_game(&conn, seated, &[], "win", "劉禪投降").unwrap();
-
+        let a = store::create_user(&conn, "甲", None).unwrap();
+        let b = store::create_user(&conn, "乙", None).unwrap();
+        finished(&conn, a, "cao-cao", "win");
+        finished(&conn, b, "cao-cao", "loss");
         let c = compute(&conn).unwrap();
         let cao = c.entries.iter().find(|e| e.id == "cao-cao").unwrap();
         assert_eq!((cao.wins, cao.losses), (1, 1));
-        let me = c.entries.iter().find(|e| e.id == account_id(user)).unwrap();
-        assert_eq!((me.wins, me.losses), (1, 0));
-        assert!(me.rating > 3000);
-        assert!(!c.game_deltas.contains_key(&mirror));
-        assert!(c.game_deltas[&human] > 0);
     }
 
     #[test]
@@ -215,8 +290,7 @@ mod tests {
         let conn = db::open_in_memory().unwrap();
         let user = store::create_user(&conn, "甲", None).unwrap();
         for _ in 0..200 {
-            let g = store::create_game(&conn, user, "liu-shan", 1, None).unwrap();
-            store::finish_game(&conn, g, &[], "loss", "將死").unwrap();
+            finished(&conn, user, "liu-shan", "loss");
         }
         let c = compute(&conn).unwrap();
         let me = c.entries.iter().find(|e| e.id == account_id(user)).unwrap();

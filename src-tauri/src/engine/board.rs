@@ -335,6 +335,16 @@ impl Position {
         Self::from_board(START, RED)
     }
 
+    pub fn start_without(removed: &[usize]) -> Self {
+        let mut sq = START;
+        for &s in removed {
+            if s < 90 {
+                sq[s] = 0;
+            }
+        }
+        Self::from_board(sq, RED)
+    }
+
     pub fn from_board(sq: [i8; 90], turn: i8) -> Self {
         let mut pos =
             Self { sq, turn, kings: [0, 0], hash: 0, material: 0, style_attack: 0, style_defense: 0, hist: Vec::with_capacity(256) };

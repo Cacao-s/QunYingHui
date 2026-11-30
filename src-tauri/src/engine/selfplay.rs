@@ -155,6 +155,84 @@ mod tests {
         report(&format!("custom({}/{}/{}) vs neutral", style.attack, style.defense, style.contempt), style, Style::default());
     }
 
+    fn handicap_game(removed: &[usize], ms: u64, seed: u64) -> i8 {
+        let mut pos = Position::start_without(removed);
+        let mut searchers = [Searcher::new(18), Searcher::new(18)];
+        let mut rng = mix(seed);
+        for ply in 0..240u64 {
+            let side = side_index(pos.turn);
+            let legal = pos.legal_moves();
+            if legal.is_empty() {
+                return -pos.turn;
+            }
+            if let Some(since) = pos.repeated_since(2) {
+                return match pos.repetition_verdict(since) {
+                    RepVerdict::Draw => 0,
+                    RepVerdict::Loses { side, .. } => -side,
+                };
+            }
+            if pos.plies_since_capture() >= 120 {
+                return 0;
+            }
+            let m = if ply < 2 {
+                rng = mix(rng);
+                legal[(rng % legal.len() as u64) as usize]
+            } else {
+                searchers[side].think(&mut pos, Style::default(), Duration::from_millis(ms), 64).mv.expect("legal")
+            };
+            pos.make(m);
+        }
+        let lead = pos.material;
+        if lead > 300 {
+            RED
+        } else if lead < -300 {
+            BLACK
+        } else {
+            0
+        }
+    }
+
+    fn receiver_score(removed: &[usize], games: u32, ms: u64) -> f64 {
+        let giver = START[removed[0]].signum();
+        let removed = removed.to_vec();
+        let threads = 8;
+        let handles: Vec<_> = (0..threads)
+            .map(|t| {
+                let removed = removed.clone();
+                std::thread::spawn(move || {
+                    let mut score = 0.0;
+                    let mut g = t;
+                    while g < games {
+                        let winner = handicap_game(&removed, ms, g as u64 * 7919 + 13);
+                        score += if winner == 0 { 0.5 } else if winner == giver { 0.0 } else { 1.0 };
+                        g += threads;
+                    }
+                    score
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("thread")).sum::<f64>() / games as f64
+    }
+
+    #[test]
+    #[ignore]
+    fn measure_handicap_value() {
+        let games = std::env::var("QYH_GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
+        let ms = std::env::var("QYH_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(100);
+        let which = std::env::var("QYH_SET").unwrap_or_default();
+        let sets: Vec<(&str, Vec<usize>)> = if which == "2" {
+            vec![("單炮", vec![70]), ("雙士", vec![84, 86]), ("單象", vec![83]), ("雙兵", vec![54, 56]), ("單兵", vec![58])]
+        } else {
+            vec![("單車", vec![81usize]), ("單馬", vec![82]), ("雙兵", vec![54, 56])]
+        };
+        for (label, removed) in sets {
+            let s = receiver_score(&removed, games, ms);
+            let clamped = s.clamp(0.025, 0.975);
+            let diff = 1000.0 * (clamped / (1.0 - clamped)).log10();
+            println!("{label}: receiver score {:.3} over {games} games ({ms}ms) -> about {diff:.0} rating points", s);
+        }
+    }
+
     #[test]
     fn a_short_game_finishes() {
         let (winner, _) = play_game([Style::default(), Style::default()], 5, 1);

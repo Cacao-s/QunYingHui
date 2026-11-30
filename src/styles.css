@@ -181,6 +181,9 @@ label { display: grid; gap: 4px; }
 #board .target { fill: rgba(43, 120, 200, 0.75); pointer-events: none; }
 #board .target.capture { fill: none; stroke: rgba(43, 120, 200, 0.85); stroke-width: 4; }
 #board.waiting .piece { cursor: default; }
+#board .ghost { opacity: 0.28; }
+#board.setup .piece { cursor: pointer; }
+.recent .unranked { color: var(--muted); font-size: 12px; }
 
 .panel { display: grid; gap: 12px; align-content: start; }
 

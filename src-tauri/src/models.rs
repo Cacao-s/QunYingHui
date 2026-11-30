@@ -21,6 +21,7 @@ pub struct GameRow {
     pub undo_count: i64,
     pub mood: i64,
     pub seat: Option<String>,
+    pub handicap: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -43,6 +44,7 @@ pub struct GameRecord {
     pub seat: Option<String>,
     pub ended_at: String,
     pub delta: Option<i32>,
+    pub unranked: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -75,6 +77,7 @@ pub struct GameView {
     pub reason: Option<String>,
     pub ai_turn: bool,
     pub seat: Option<String>,
+    pub handicap: Vec<usize>,
     pub can_undo: bool,
     pub undo_count: i64,
     pub ai: Option<AiInfo>,
@@ -86,6 +89,7 @@ pub struct ReplayView {
     pub id: i64,
     pub opponent_id: String,
     pub seat: Option<String>,
+    pub handicap: Vec<usize>,
     pub player_color: i8,
     pub result: String,
     pub reason: String,
