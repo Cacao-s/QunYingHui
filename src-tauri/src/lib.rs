@@ -13,10 +13,10 @@ use std::sync::Mutex;
 
 use commands::AppState;
 use engine::search::Searcher;
-#[cfg(mobile)]
+#[cfg(any(mobile, target_os = "macos"))]
 use tauri::Manager;
 
-#[cfg(desktop)]
+#[cfg(all(desktop, not(target_os = "macos")))]
 fn db_path(_app: &tauri::App) -> PathBuf {
     std::env::current_exe()
         .ok()
@@ -24,7 +24,7 @@ fn db_path(_app: &tauri::App) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("qunyinghui.db"))
 }
 
-#[cfg(mobile)]
+#[cfg(any(mobile, target_os = "macos"))]
 fn db_path(app: &tauri::App) -> PathBuf {
     app.path().app_data_dir().map(|dir| dir.join("qunyinghui.db")).unwrap_or_else(|_| PathBuf::from("qunyinghui.db"))
 }

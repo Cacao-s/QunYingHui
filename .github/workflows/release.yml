@@ -40,8 +40,54 @@ jobs:
           mkdir -p dist
           cp target/release/qunyinghui.exe "dist/QunYingHui-${GITHUB_REF_NAME}-windows-x64.exe"
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: src-tauri/dist/*
+
+  macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: src-tauri
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Build universal app and dmg
+        run: cargo tauri build --target universal-apple-darwin --bundles app,dmg --config '{"bundle":{"active":true}}'
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          dmg=$(ls target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -1)
+          cp "$dmg" "dist/QunYingHui-${GITHUB_REF_NAME}-macos-universal.dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: src-tauri/dist/*
+
+  publish:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: ls -la dist
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          files: src-tauri/dist/*.exe
+          files: dist/*
           generate_release_notes: true

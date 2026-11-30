@@ -56,7 +56,9 @@ cargo tauri build          # 產生 src-tauri/target/release/qunyinghui.exe
 ## 發布（GitHub Actions）
 
 - 推到 `main` 或開 PR：`ci.yml` 在 Windows 上跑全部測試
-- 推 `v` 開頭的 tag：`release.yml` 確認 tag 跟 `tauri.conf.json`、`Cargo.toml` 的版本一致 → 跑測試 → 建置 → 建立 GitHub Release，附上 `QunYingHui-vX.Y.Z-windows-x64.exe`
+- 推 `v` 開頭的 tag：`release.yml` 同時建兩個平台，都成功才建立 GitHub Release
+  - Windows：確認 tag 跟 `tauri.conf.json`、`Cargo.toml` 的版本一致 → 跑測試 → 建置 `QunYingHui-vX.Y.Z-windows-x64.exe`
+  - macOS：建 Apple 晶片＋Intel 通用的 `QunYingHui-vX.Y.Z-macos-universal.dmg`
 - 發新版的步驟：先把 `src-tauri/tauri.conf.json` 與 `src-tauri/Cargo.toml` 的版本改成新版號並 commit，再
 
 ```
@@ -64,7 +66,8 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-- exe 是單一檔案、免安裝；第一次執行會在同一個資料夾建 `qunyinghui.db`
+- Windows：exe 是單一檔案、免安裝；資料庫 `qunyinghui.db` 建在 exe 同一個資料夾
+- macOS：打開 dmg、把 QunYingHui 拖進「應用程式」。App 沒有 Apple 簽章，第一次要在 Finder 對它按右鍵 →「打開」；資料庫在 `~/Library/Application Support/com.adaruru.qunyinghui/`
 - iOS 的自動發布以後再做
 
 ## iOS（要在 macOS 上做）
