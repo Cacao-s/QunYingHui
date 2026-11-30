@@ -372,6 +372,10 @@ button.mini { min-height: 30px; padding: 4px 10px; font-size: 13px; }
 .slider input { min-height: 28px; padding: 0; accent-color: var(--accent); }
 .slider output { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .check { display: flex; align-items: center; gap: 8px; }
+.custom-lines summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+#custom-lines { display: grid; gap: 6px; margin-top: 6px; }
+.line-row { display: grid; grid-template-columns: 52px 1fr; gap: 8px; align-items: center; font-size: 13px; }
+.flavor { font-size: 13px; color: var(--muted); }
 .check input { width: auto; min-height: 0; }
 
 .toast {

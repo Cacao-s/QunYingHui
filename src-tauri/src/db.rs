@@ -100,6 +100,14 @@ fn migrate(conn: &Connection) -> Result<()> {
         conn.execute_batch("ALTER TABLE games ADD COLUMN ranked INTEGER NOT NULL DEFAULT 1;")?;
         conn.pragma_update(None, "user_version", 6)?;
     }
+    if version < 7 {
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS rating_resets (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL);")?;
+        conn.pragma_update(None, "user_version", 7)?;
+    }
+    if version < 8 {
+        conn.execute_batch("ALTER TABLE custom_opponents ADD COLUMN lines TEXT NOT NULL DEFAULT '';")?;
+        conn.pragma_update(None, "user_version", 8)?;
+    }
     Ok(())
 }
 
@@ -120,7 +128,7 @@ mod tests {
         let (undo, mood): (i64, i64) = conn.query_row("SELECT undo_count, mood FROM games", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((undo, mood), (0, 0));
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
-        assert_eq!(version, 6);
+        assert_eq!(version, 8);
         prepare(&conn).unwrap();
     }
 }

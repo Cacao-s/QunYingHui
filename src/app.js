@@ -677,6 +677,18 @@ function renderSidebar() {
   $('opponent-list').replaceChildren(...items);
 }
 
+const FAVORITE_NAMES = { 5: '車', 6: '炮', 4: '馬' };
+const TRADE_LABELS = { '-2': '極力避免換子', '-1': '不愛換子', 1: '領先就想換子', 2: '領先就簡化局面' };
+const DARING_LABELS = ['', '偶爾棄子搶攻', '常棄子搶攻', '動不動就棄子搶攻'];
+
+function flavorText(hero) {
+  const parts = [];
+  if (hero.favorite) parts.push(`愛用${FAVORITE_NAMES[hero.favorite] || ''}`);
+  if (hero.trade) parts.push(TRADE_LABELS[hero.trade]);
+  if (hero.daring) parts.push(DARING_LABELS[hero.daring]);
+  return parts.join('・');
+}
+
 function renderHero() {
   const hero = currentHero();
   const children = [
@@ -702,6 +714,7 @@ function renderHero() {
         meter('攻', hero.attack),
         meter('守', hero.defense),
         meter('和', hero.draw + 3, 5, DRAW_LABELS[hero.draw + 2]),
+        flavorText(hero) ? el('p', { class: 'flavor' }, flavorText(hero)) : null,
       ),
     );
   }
@@ -887,8 +900,66 @@ function renderRecord() {
   $('record').replaceChildren(summary, el('p', { class: 'muted small' }, '每盤都會自動保留，點一盤可以重播。'), recent);
 }
 
+const LINE_LABELS = ['開局', '吃大子', '將軍', '快輸', '獲勝', '輸了', '投降'];
+
+async function prepareCustomForm() {
+  if (!state.lineTemplates) {
+    try {
+      state.lineTemplates = await API.lineTemplates();
+    } catch (error) {
+      state.lineTemplates = LINE_LABELS.map(() => []);
+    }
+  }
+  $('custom-lines').replaceChildren(...LINE_LABELS.map((label, i) => {
+    const listId = `line-templates-${i}`;
+    const input = el('input', { name: `line-${i}`, list: listId, maxlength: '40', placeholder: '（不說話）' });
+    input.value = state.lineTemplates[i][0] || '';
+    return el('label', { class: 'line-row' },
+      el('span', {}, label),
+      input,
+      el('datalist', { id: listId }, ...state.lineTemplates[i].map((t) => el('option', { value: t }))),
+    );
+  }));
+  updateCustomQuote();
+}
+
+async function updateCustomQuote() {
+  const f = $('custom-form');
+  try {
+    const rating = await API.customQuote(Number(f.calc.value), Number(f.steady.value));
+    $('custom-quote').textContent = `預估起始分：約 ${rating}`;
+  } catch (error) {
+    $('custom-quote').textContent = '';
+  }
+}
+
+$('custom-form').calc.addEventListener('input', updateCustomQuote);
+$('custom-form').steady.addEventListener('input', updateCustomQuote);
+
+let resetArmed = false;
+$('reset-heroes').addEventListener('click', async () => {
+  const button = $('reset-heroes');
+  if (!resetArmed) {
+    resetArmed = true;
+    button.textContent = '確定還原？帳號分數不會變';
+    button.classList.add('danger');
+    setTimeout(() => { resetArmed = false; button.textContent = '還原所有 AI 分數'; button.classList.remove('danger'); }, 3000);
+    return;
+  }
+  resetArmed = false;
+  button.textContent = '還原所有 AI 分數';
+  button.classList.remove('danger');
+  try {
+    await API.resetHeroRatings();
+    toast('所有 AI 分數已還原到起始值');
+  } catch (error) {
+    toast(error);
+  }
+});
+
 $('open-custom').addEventListener('click', () => {
   setMenu(false);
+  prepareCustomForm();
   $('custom-card').hidden = false;
   $('custom-error').textContent = '';
   $('custom-card').scrollIntoView({ block: 'nearest' });
@@ -918,6 +989,7 @@ $('custom-form').addEventListener('submit', async (event) => {
       defense: Number(f.defense.value),
       draw: Number(f.draw.value),
       resign: f.resign.checked,
+      lines: LINE_LABELS.map((_, i) => f[`line-${i}`].value.trim() || null),
     });
     state.session.opponents = list;
     f.name.value = '';

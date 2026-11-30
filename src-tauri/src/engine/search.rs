@@ -20,12 +20,34 @@ pub struct Style {
     pub defense: i32,
     pub contempt: i32,
     pub quiesce: bool,
+    pub favorite: i8,
+    pub trade: i32,
 }
 
 impl Default for Style {
     fn default() -> Self {
-        Self { attack: 0, defense: 0, contempt: 0, quiesce: true }
+        Self { attack: 0, defense: 0, contempt: 0, quiesce: true, favorite: 0, trade: 0 }
     }
+}
+
+pub const FAVOR_BONUS: i32 = 30;
+const FULL_PIECES: i32 = 2 * 2 * (VALUE[ROOK as usize] + VALUE[CANNON as usize] + VALUE[KNIGHT as usize] + VALUE[ADVISOR as usize] + VALUE[BISHOP as usize]);
+
+pub fn flavor_terms(pos: &Position, style: &Style) -> i32 {
+    let mut score = 0;
+    if style.favorite != 0 {
+        let k = style.favorite as usize;
+        score += (pos.counts[0][k] as i32 - pos.counts[1][k] as i32) * FAVOR_BONUS;
+    }
+    if style.trade != 0 {
+        let remaining: i32 = [ROOK, CANNON, KNIGHT, ADVISOR, BISHOP]
+            .iter()
+            .map(|&t| (pos.counts[0][t as usize] as i32 + pos.counts[1][t as usize] as i32) * VALUE[t as usize])
+            .sum();
+        let simplified = (FULL_PIECES - remaining).max(0);
+        score += pos.material * simplified / FULL_PIECES * style.trade / 10;
+    }
+    score
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -180,6 +202,7 @@ impl Searcher {
     fn evaluate(&self, pos: &Position) -> i32 {
         let mut score = pos.material;
         score += (pos.style_attack * self.style.attack + pos.style_defense * self.style.defense) / 100;
+        score += flavor_terms(pos, &self.style);
         score * pos.turn as i32 + TEMPO
     }
 
@@ -460,6 +483,33 @@ mod tests {
         assert!(result.score > WIN, "score {}", result.score);
         pos.make(result.mv.unwrap());
         assert!(pos.legal_moves().is_empty());
+    }
+
+    #[test]
+    fn favorite_piece_is_valued_higher() {
+        let mut sq = START;
+        sq[1] = 0;
+        let pos = Position::from_board(sq, RED);
+        let knight_lover = Style { favorite: KNIGHT, ..Style::default() };
+        assert_eq!(flavor_terms(&pos, &knight_lover), FAVOR_BONUS);
+        assert_eq!(flavor_terms(&pos, &Style::default()), 0);
+    }
+
+    #[test]
+    fn simplifier_likes_trades_when_ahead_and_hates_them_when_behind() {
+        let simplifier = Style { trade: 2, ..Style::default() };
+        let mut full = START;
+        full[0] = 0;
+        let ahead_full = Position::from_board(full, RED);
+        let mut thin = full;
+        for s in [82, 1, 70, 19] {
+            thin[s] = 0;
+        }
+        let ahead_thin = Position::from_board(thin, RED);
+        assert!(flavor_terms(&ahead_thin, &simplifier) > flavor_terms(&ahead_full, &simplifier));
+        assert!(flavor_terms(&ahead_thin, &simplifier) > 0);
+        let behind = Position::from_board(thin.map(|p| -p), RED);
+        assert!(flavor_terms(&behind, &simplifier) < 0);
     }
 
     #[test]

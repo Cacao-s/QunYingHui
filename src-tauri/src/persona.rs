@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::engine::board::{CANNON, KNIGHT, ROOK};
 use crate::engine::search::Style;
 
 pub struct Lines {
@@ -23,6 +24,15 @@ pub enum Event {
     Win,
     Lose,
     Resign,
+}
+
+pub const EVENTS: [Event; 7] = [Event::Start, Event::Capture, Event::Check, Event::Losing, Event::Win, Event::Lose, Event::Resign];
+pub const LINE_MAX_CHARS: usize = 40;
+
+impl Event {
+    pub fn index(self) -> usize {
+        EVENTS.iter().position(|&e| e == self).expect("listed")
+    }
 }
 
 impl Lines {
@@ -59,6 +69,10 @@ pub struct Persona {
     pub draw: i8,
     pub resign_at: Option<i32>,
     pub custom: bool,
+    pub favorite: i8,
+    pub trade: i8,
+    pub daring: u8,
+    pub think_ms: u64,
     #[serde(skip)]
     pub pace_ms: u64,
     #[serde(skip)]
@@ -67,6 +81,7 @@ pub struct Persona {
     pub overconfident: bool,
     #[serde(skip)]
     pub lines: &'static Lines,
+    pub custom_lines: Vec<Option<String>>,
 }
 
 pub const DRAW_LABELS: [&str; 5] = ["不和", "略求勝", "中立", "願和", "想和"];
@@ -75,6 +90,7 @@ const THINK_MS: [u64; 6] = [100, 100, 300, 600, 1000, 3000];
 pub const CUSTOM_RESIGN_AT: i32 = 500;
 pub const OVERCONFIDENT_LEAD: i32 = 150;
 pub const STYLE_PER_STAR: i32 = 3;
+pub const DARING_PER_LEVEL: i32 = 12;
 
 static LIU_SHAN: Lines = Lines {
     start: &["此間樂，不思蜀。下棋嘛，輕鬆就好。", "相父不在，朕自己下下看。"],
@@ -166,15 +182,21 @@ static ZHUGE_LIANG: Lines = Lines {
     resign: &["亮認輸。", "此局，亮甘拜下風。"],
 };
 
-static GENERIC: Lines = Lines {
-    start: &["請指教。", "開始吧。"],
-    capture: &["吃掉了。", "這顆我收下了。"],
-    check: &["將軍！", "小心你的將。"],
-    losing: &["情況不妙……", "還沒結束。"],
-    win: &["承讓了。", "這盤是我的。"],
-    lose: &["你贏了，佩服。", "下次再來。"],
-    resign: &["我認輸。", "這盤我降了。"],
-};
+static SILENT: Lines = Lines { start: &[], capture: &[], check: &[], losing: &[], win: &[], lose: &[], resign: &[] };
+
+pub const LINE_TEMPLATES: [&[&str]; 7] = [
+    &["請指教。", "開始吧。", "今日就分個高下。", "棋盤上見真章。"],
+    &["這顆我收下了。", "吃掉了。", "破綻在此。", "送上門來，豈有不收之理。"],
+    &["將軍！", "小心你的將。", "看你如何應對。", "九宮已危。"],
+    &["情況不妙……", "還沒結束。", "撐住，還有機會。", "且慢，容我想想。"],
+    &["承讓了。", "這盤是我的。", "好棋，謝謝指教。", "勝負已分。"],
+    &["佩服，下次再來。", "技不如人，甘拜下風。", "這盤輸得心服口服。", "回去再練練。"],
+    &["我認輸。", "這盤我降了。", "大勢已去，就此罷手。", "不必再下了。"],
+];
+
+pub fn default_custom_lines() -> Vec<Option<String>> {
+    LINE_TEMPLATES.iter().map(|t| Some(t[0].to_string())).collect()
+}
 
 #[allow(clippy::too_many_arguments)]
 fn builtin(
@@ -203,24 +225,43 @@ fn builtin(
         draw,
         resign_at,
         custom: false,
+        favorite: 0,
+        trade: 0,
+        daring: 0,
+        think_ms: THINK_MS[calc.min(5) as usize],
         pace_ms,
         quiesce: blunder < 5,
         overconfident,
         lines,
+        custom_lines: Vec::new(),
+    }
+}
+
+impl Persona {
+    fn flavor(mut self, favorite: i8, trade: i8, daring: u8) -> Self {
+        self.favorite = favorite;
+        self.trade = trade;
+        self.daring = daring;
+        self
+    }
+
+    fn thinking(mut self, ms: u64) -> Self {
+        self.think_ms = ms;
+        self
     }
 }
 
 pub fn builtins() -> Vec<Persona> {
     vec![
         builtin("liu-shan", "劉禪", "蜀後主", "此間樂，不思蜀。", "最好相處的對手：算得淺、常漏子，落後一點就投降。", (1, 5, 1, 2, 2), Some(150), 800, false, &LIU_SHAN),
-        builtin("zhang-fei", "張飛", "燕人", "燕人張翼德在此！", "一路衝殺不回頭，秒下、不求和，但破綻也多。", (2, 4, 5, 1, -2), None, 0, false, &ZHANG_FEI),
-        builtin("lu-bu", "呂布", "飛將", "人中呂布，馬中赤兔。", "三國第一猛將：攻得兇、守得鬆，有勇無謀，從不求和、也從不投降。", (3, 3, 5, 1, -2), None, 0, false, &LU_BU),
-        builtin("guan-yu", "關羽", "武聖", "玉可碎而不可改其白。", "算得不差，但一領先就輕敵，大意失荊州。", (3, 2, 4, 3, -1), None, 1200, true, &GUAN_YU),
-        builtin("zhao-yun", "趙雲", "常勝將軍", "吾乃常山趙子龍也！", "攻守穩健、極少失誤，一身是膽卻不冒進；大勢已去才會認輸。", (3, 1, 3, 4, 0), Some(900), 600, false, &ZHAO_YUN),
-        builtin("zhou-yu", "周瑜", "美周郎", "既生瑜，何生亮！", "算得深、攻勢凌厲，偏好中炮開局；大勢已去才會認輸。", (4, 1, 4, 3, 0), Some(900), 800, false, &ZHOU_YU),
-        builtin("sima-yi", "司馬懿", "冢虎", "老夫最擅長的，就是等。", "攻少守多、算得深，願意和棋，非常難輸。", (5, 0, 2, 5, 1), None, 0, false, &SIMA_YI),
-        builtin("zhuge-liang", "諸葛亮", "臥龍", "鞠躬盡瘁，死而後已。", "算得最深、幾乎不失誤，攻守都有、布局多變；大勢已去才會認輸。", (5, 0, 4, 3, 0), Some(900), 0, false, &ZHUGE_LIANG),
-        builtin("cao-cao", "曹操", "魏武帝", "老驥伏櫪，志在千里。", "攻守兼備的最終頭目：算得深、攻得狠，也守得住。", (5, 0, 5, 5, -1), None, 0, false, &CAO_CAO),
+        builtin("zhang-fei", "張飛", "燕人", "燕人張翼德在此！", "一路衝殺不回頭，秒下、不求和，但破綻也多。", (2, 4, 5, 1, -2), None, 0, false, &ZHANG_FEI).flavor(0, -1, 3),
+        builtin("lu-bu", "呂布", "飛將", "人中呂布，馬中赤兔。", "三國第一猛將：攻得兇、守得鬆，有勇無謀，從不求和、也從不投降。", (3, 3, 5, 1, -2), None, 0, false, &LU_BU).flavor(0, -1, 3),
+        builtin("guan-yu", "關羽", "武聖", "玉可碎而不可改其白。", "算得不差，但一領先就輕敵，大意失荊州。", (3, 2, 4, 3, -1), None, 1200, true, &GUAN_YU).flavor(ROOK, 0, 1),
+        builtin("zhao-yun", "趙雲", "常勝將軍", "吾乃常山趙子龍也！", "攻守穩健、極少失誤，一身是膽卻不冒進；大勢已去才會認輸。", (3, 1, 3, 4, 0), Some(900), 600, false, &ZHAO_YUN).flavor(KNIGHT, 0, 0),
+        builtin("zhou-yu", "周瑜", "美周郎", "既生瑜，何生亮！", "算得深、攻勢凌厲，偏好中炮開局；大勢已去才會認輸。", (4, 1, 4, 3, 0), Some(900), 800, false, &ZHOU_YU).flavor(CANNON, 0, 1),
+        builtin("sima-yi", "司馬懿", "冢虎", "老夫最擅長的，就是等。", "攻少守多、算得深，願意和棋，非常難輸。", (5, 0, 2, 5, 1), None, 0, false, &SIMA_YI).flavor(0, 2, 0).thinking(3000),
+        builtin("zhuge-liang", "諸葛亮", "臥龍", "鞠躬盡瘁，死而後已。", "算得最深、幾乎不失誤，攻守都有、布局多變；大勢已去才會認輸。", (5, 0, 4, 3, 0), Some(900), 0, false, &ZHUGE_LIANG).flavor(0, 1, 0).thinking(4000),
+        builtin("cao-cao", "曹操", "魏武帝", "老驥伏櫪，志在千里。", "攻守兼備的最終頭目：算得深、攻得狠，也守得住。", (5, 0, 5, 5, -1), None, 0, false, &CAO_CAO).flavor(0, 1, 0).thinking(5000),
     ]
 }
 
@@ -237,6 +278,7 @@ pub struct CustomSpec {
     pub defense: u8,
     pub draw: i8,
     pub resign: bool,
+    pub lines: Vec<Option<String>>,
 }
 
 pub fn custom_id(id: i64) -> String {
@@ -274,22 +316,37 @@ pub fn from_custom(spec: &CustomSpec) -> Persona {
         pace_ms: 0,
         quiesce: spec.blunder < 5,
         overconfident: false,
-        lines: &GENERIC,
+        lines: &SILENT,
+        custom_lines: if spec.lines.is_empty() { default_custom_lines() } else { spec.lines.clone() },
+        favorite: 0,
+        trade: 0,
+        daring: 0,
+        think_ms: THINK_MS[spec.calc.min(5) as usize],
     }
 }
 
 impl Persona {
     pub fn style(&self) -> Style {
         Style {
-            attack: self.attack as i32 * STYLE_PER_STAR,
+            attack: self.attack as i32 * STYLE_PER_STAR + self.daring as i32 * DARING_PER_LEVEL,
             defense: self.defense as i32 * STYLE_PER_STAR,
             contempt: -(self.draw as i32) * 20,
             quiesce: self.quiesce,
+            favorite: self.favorite,
+            trade: self.trade as i32,
         }
     }
 
+    pub fn line(&self, event: Event, roll: u64) -> Option<String> {
+        if self.custom {
+            return self.custom_lines.get(event.index()).cloned().flatten().filter(|t| !t.trim().is_empty());
+        }
+        let lines = self.lines.get(event);
+        (!lines.is_empty()).then(|| lines[(roll % lines.len() as u64) as usize].to_string())
+    }
+
     pub fn think_time(&self) -> Duration {
-        Duration::from_millis(THINK_MS[self.calc.min(5) as usize])
+        Duration::from_millis(self.think_ms)
     }
 
     pub fn tolerance(&self, ahead_by: i32) -> i32 {
@@ -324,6 +381,22 @@ mod tests {
         assert!(guan.tolerance(300) > guan.tolerance(0));
         let sima = builtin_by_id("sima-yi").unwrap();
         assert_eq!(sima.tolerance(300), 0);
+    }
+
+    #[test]
+    fn custom_heroes_say_only_what_the_player_wrote() {
+        let mut lines = vec![None; 7];
+        lines[Event::Lose.index()] = Some("下次再戰！".to_string());
+        lines[Event::Win.index()] = Some("   ".to_string());
+        let spec = CustomSpec { id: 1, name: "小喬".into(), calc: 2, blunder: 2, attack: 3, defense: 3, draw: 0, resign: false, lines };
+        let hero = from_custom(&spec);
+        assert_eq!(hero.line(Event::Lose, 0).as_deref(), Some("下次再戰！"));
+        assert_eq!(hero.line(Event::Win, 0), None);
+        assert_eq!(hero.line(Event::Start, 1), None);
+        let legacy = from_custom(&CustomSpec { lines: Vec::new(), ..spec });
+        assert_eq!(legacy.line(Event::Start, 0).as_deref(), Some(LINE_TEMPLATES[0][0]));
+        let cao = builtin_by_id("cao-cao").unwrap();
+        assert!(CAO_CAO.start.contains(&cao.line(Event::Start, 1).unwrap().as_str()));
     }
 
     #[test]

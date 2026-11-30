@@ -83,6 +83,7 @@
         <p class="muted small">選 AI 代下：按「下一步」一步一步看；不算進戰績。</p>
         <ul id="seat-list" class="picker"></ul>
         <button type="button" id="open-chronicle" class="mini wide" aria-controls="chronicle" aria-expanded="false">竹帛錄（積分榜）</button>
+        <button type="button" id="reset-heroes" class="mini wide">還原所有 AI 分數</button>
         <button type="button" id="to-login" class="mini wide">登入畫面／新增棋手</button>
       </nav>
 
@@ -119,6 +120,12 @@
             </fieldset>
             <label class="check"><input type="checkbox" name="resign"> 落後很多時會投降</label>
             <p class="muted small">算：想得多深。穩：越高越少失誤。攻、守：下法傾向。和：願不願意和棋。</p>
+            <p id="custom-quote" class="small"></p>
+            <details class="custom-lines" open>
+              <summary>台詞（可不填）</summary>
+              <div id="custom-lines"></div>
+              <p class="muted small">點輸入框可以選範本，也可以自己打；留空就不說話。</p>
+            </details>
             <div class="row">
               <button type="submit" class="primary">建立</button>
               <button type="button" id="custom-cancel">取消</button>

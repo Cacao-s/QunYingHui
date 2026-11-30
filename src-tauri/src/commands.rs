@@ -105,8 +105,7 @@ fn roll() -> u64 {
 }
 
 fn say(hero: &Persona, event: Event) -> Option<String> {
-    let lines = hero.lines.get(event);
-    (!lines.is_empty()).then(|| lines[(roll() % lines.len() as u64) as usize].to_string())
+    hero.line(event, roll())
 }
 
 fn ending_line(hero: &Persona, view: &GameView) -> Option<String> {
@@ -183,6 +182,27 @@ pub struct HandicapQuote {
 pub fn handicap_quote(squares: Vec<usize>) -> Res<HandicapQuote> {
     let side = game::validate_handicap(&squares)?;
     Ok(HandicapQuote { side, rating: ranking::handicap_rating(&squares).round() as i32 })
+}
+
+#[tauri::command]
+pub fn custom_quote(calc: u8, steady: u8) -> Res<i32> {
+    if !(1..=5).contains(&calc) || !(1..=5).contains(&steady) {
+        return Err("指標超出範圍".into());
+    }
+    let spec = CustomSpec { id: 0, name: String::new(), calc, blunder: 5 - steady, attack: 3, defense: 3, draw: 0, resign: false, lines: Vec::new() };
+    Ok(ranking::hero_start(&persona::from_custom(&spec)) as i32)
+}
+
+#[tauri::command]
+pub fn line_templates() -> Vec<Vec<&'static str>> {
+    persona::LINE_TEMPLATES.iter().map(|t| t.to_vec()).collect()
+}
+
+#[tauri::command]
+pub fn reset_hero_ratings(state: State<AppState>) -> Res<Vec<ChronicleEntry>> {
+    let conn = conn(&state)?;
+    store::add_rating_reset(&conn)?;
+    Ok(ranking::compute(&conn)?.entries)
 }
 
 #[tauri::command]
@@ -280,13 +300,14 @@ pub fn create_opponent(
     defense: u8,
     draw: i8,
     resign: bool,
+    lines: Option<Vec<Option<String>>>,
 ) -> Res<Vec<Persona>> {
     let conn = conn(&state)?;
     let user = require_user(&conn)?;
     if !(1..=5).contains(&steady) {
         return Err("指標超出範圍".into());
     }
-    let spec = CustomSpec { id: 0, name, calc, blunder: 5 - steady, attack, defense, draw, resign };
+    let spec = CustomSpec { id: 0, name, calc, blunder: 5 - steady, attack, defense, draw, resign, lines: lines.unwrap_or_default() };
     store::create_custom(&conn, user.id, &spec)?;
     opponents(&conn, user.id)
 }

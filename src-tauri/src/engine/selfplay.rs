@@ -114,28 +114,28 @@ mod tests {
     #[test]
     #[ignore]
     fn cao_style_vs_neutral() {
-        let cao = Style { attack: 70, defense: 70, contempt: 20, quiesce: true };
+        let cao = Style { attack: 70, defense: 70, contempt: 20, quiesce: true, ..Style::default() };
         report("cao(70/70) vs neutral", cao, Style::default());
     }
 
     #[test]
     #[ignore]
     fn sima_style_vs_neutral() {
-        let sima = Style { attack: 28, defense: 70, contempt: -20, quiesce: true };
+        let sima = Style { attack: 28, defense: 70, contempt: -20, quiesce: true, ..Style::default() };
         report("sima(28/70) vs neutral", sima, Style::default());
     }
 
     #[test]
     #[ignore]
     fn attack_only_vs_neutral() {
-        let att = Style { attack: 70, defense: 0, contempt: 0, quiesce: true };
+        let att = Style { attack: 70, defense: 0, contempt: 0, quiesce: true, ..Style::default() };
         report("attack70 vs neutral", att, Style::default());
     }
 
     #[test]
     #[ignore]
     fn style_search_speed() {
-        for (label, style) in [("neutral", Style::default()), ("styled", Style { attack: 10, defense: 10, contempt: 0, quiesce: true })] {
+        for (label, style) in [("neutral", Style::default()), ("styled", Style { attack: 10, defense: 10, contempt: 0, quiesce: true, ..Style::default() })] {
             let mut pos = Position::start();
             pos.make(book::parse_iccs("h2e2").unwrap());
             pos.make(book::parse_iccs("h9g7").unwrap());
@@ -151,7 +151,7 @@ mod tests {
     #[ignore]
     fn custom_style_vs_neutral() {
         let get = |k: &str, d: i32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-        let style = Style { attack: get("QYH_ATK", 25), defense: get("QYH_DEF", 25), contempt: get("QYH_CON", 0), quiesce: true };
+        let style = Style { attack: get("QYH_ATK", 25), defense: get("QYH_DEF", 25), contempt: get("QYH_CON", 0), quiesce: true, trade: get("QYH_TRADE", 0), favorite: get("QYH_FAV", 0) as i8 };
         report(&format!("custom({}/{}/{}) vs neutral", style.attack, style.defense, style.contempt), style, Style::default());
     }
 

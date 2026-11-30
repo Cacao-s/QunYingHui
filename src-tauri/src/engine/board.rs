@@ -327,6 +327,7 @@ pub struct Position {
     pub material: i32,
     pub style_attack: i32,
     pub style_defense: i32,
+    pub counts: [[u8; 8]; 2],
     hist: Vec<Undo>,
 }
 
@@ -347,13 +348,14 @@ impl Position {
 
     pub fn from_board(sq: [i8; 90], turn: i8) -> Self {
         let mut pos =
-            Self { sq, turn, kings: [0, 0], hash: 0, material: 0, style_attack: 0, style_defense: 0, hist: Vec::with_capacity(256) };
+            Self { sq, turn, kings: [0, 0], hash: 0, material: 0, style_attack: 0, style_defense: 0, counts: [[0; 8]; 2], hist: Vec::with_capacity(256) };
         for (s, &p) in sq.iter().enumerate() {
             if p == 0 {
                 continue;
             }
             pos.hash ^= zobrist(p, s);
             pos.material += piece_value(p, s);
+            pos.counts[side_index(p.signum())][p.unsigned_abs() as usize] += 1;
             if p == KING {
                 pos.kings[0] = s;
             } else if p == -KING {
@@ -403,6 +405,7 @@ impl Position {
         if cap != 0 {
             self.hash ^= zobrist(cap, t);
             self.material -= piece_value(cap, t);
+            self.counts[side_index(cap.signum())][cap.unsigned_abs() as usize] -= 1;
         }
         if p.abs() == KING {
             self.kings[side_index(p.signum())] = t;
@@ -434,6 +437,9 @@ impl Position {
         let p = self.sq[t];
         self.sq[f] = p;
         self.sq[t] = u.captured;
+        if u.captured != 0 {
+            self.counts[side_index(u.captured.signum())][u.captured.unsigned_abs() as usize] += 1;
+        }
         if p == KING {
             self.kings[0] = f;
         } else if p == -KING {
@@ -799,6 +805,7 @@ mod tests {
             let before = (pos.style_attack, pos.style_defense);
             pos.make(m);
             assert_eq!((pos.style_attack, pos.style_defense), pos.compute_style(), "after {m}");
+            assert_eq!(pos.counts, Position::from_board(pos.sq, pos.turn).counts, "counts after {m}");
             pos.unmake();
             assert_eq!((pos.style_attack, pos.style_defense), before);
             pos.make(m);

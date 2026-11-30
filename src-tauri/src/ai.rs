@@ -83,6 +83,86 @@ mod tests {
         assert!(misses > 0);
     }
 
+    fn duel(stronger: &Persona, weaker: &Persona, stronger_red: bool, seed: u64) -> f64 {
+        let mut pos = Position::start();
+        let mut searchers = [Searcher::new(18), Searcher::new(18)];
+        let mut roll = seed;
+        for _ in 0..240 {
+            let red_to_move = pos.turn == RED;
+            let hero = if red_to_move == stronger_red { stronger } else { weaker };
+            let stronger_to_move = red_to_move == stronger_red;
+            if pos.legal_moves().is_empty() {
+                return if stronger_to_move { 0.0 } else { 1.0 };
+            }
+            if let Some(since) = pos.repeated_since(2) {
+                return match pos.repetition_verdict(since) {
+                    RepVerdict::Draw => 0.5,
+                    RepVerdict::Loses { side, .. } => {
+                        if (side == RED) == stronger_red {
+                            0.0
+                        } else {
+                            1.0
+                        }
+                    }
+                };
+            }
+            if pos.plies_since_capture() >= 120 {
+                return 0.5;
+            }
+            roll = roll.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let searcher = &mut searchers[side_index(pos.turn)];
+            let d = decide(&mut pos, hero, searcher, roll >> 11).expect("legal move exists");
+            if d.resign {
+                return if stronger_to_move { 0.0 } else { 1.0 };
+            }
+            pos.make(d.mv);
+        }
+        let lead = pos.material * if stronger_red { 1 } else { -1 };
+        if lead > 300 {
+            1.0
+        } else if lead < -300 {
+            0.0
+        } else {
+            0.5
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn calibrate_hero_ratings() {
+        let games: u64 = std::env::var("QYH_GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(24);
+        let scale: u64 = std::env::var("QYH_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
+        let heroes: Vec<Persona> = crate::persona::builtins()
+            .into_iter()
+            .map(|p| Persona { think_ms: (p.think_ms / scale).max(10), ..p })
+            .collect();
+        let mut rating = 0.0;
+        println!("{} {:.0}", heroes[0].name, rating);
+        for pair in heroes.windows(2) {
+            let (weaker, stronger) = (pair[0].clone(), pair[1].clone());
+            let threads = 8u64;
+            let handles: Vec<_> = (0..threads)
+                .map(|t| {
+                    let (weaker, stronger) = (weaker.clone(), stronger.clone());
+                    std::thread::spawn(move || {
+                        let mut sum = 0.0;
+                        let mut g = t;
+                        while g < games {
+                            sum += duel(&stronger, &weaker, g % 2 == 0, g * 7919 + 17);
+                            g += threads;
+                        }
+                        sum
+                    })
+                })
+                .collect();
+            let score = handles.into_iter().map(|h| h.join().expect("thread")).sum::<f64>() / games as f64;
+            let clamped = score.clamp(0.04, 0.96);
+            let diff = 1000.0 * (clamped / (1.0 - clamped)).log10();
+            rating += diff;
+            println!("{} vs {}: stronger scores {:.3} -> +{:.0}, {} {:.0}", stronger.name, weaker.name, score, diff, stronger.name, rating);
+        }
+    }
+
     #[test]
     fn liu_shan_resigns_when_far_behind_but_cao_cao_does_not() {
         let mut sq = [0i8; 90];

@@ -5,7 +5,7 @@ use chrono::Local;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::models::{GameRecord, GameRow, Tally, UserView};
-use crate::persona::CustomSpec;
+use crate::persona::{self, CustomSpec};
 
 pub type Res<T> = Result<T, String>;
 
@@ -223,6 +223,17 @@ fn decode_squares(raw: &str) -> Vec<usize> {
     raw.split_whitespace().filter_map(|s| s.parse().ok()).collect()
 }
 
+pub fn add_rating_reset(conn: &Connection) -> Res<()> {
+    conn.execute("INSERT INTO rating_resets (at) VALUES (?1)", [now()]).map_err(err)?;
+    Ok(())
+}
+
+pub fn rating_resets(conn: &Connection) -> Res<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT at FROM rating_resets ORDER BY at, id").map_err(err)?;
+    let rows = stmt.query_map([], |r| r.get(0)).map_err(err)?;
+    rows.collect::<rusqlite::Result<Vec<String>>>().map_err(err)
+}
+
 pub fn set_unranked(conn: &Connection, id: i64) -> Res<()> {
     conn.execute("UPDATE games SET ranked = 0 WHERE id = ?1", [id]).map_err(err)?;
     Ok(())
@@ -259,7 +270,7 @@ pub fn set_mood(conn: &Connection, id: i64, mood: i64) -> Res<()> {
 
 pub fn list_custom(conn: &Connection, user_id: i64) -> Res<Vec<CustomSpec>> {
     let mut stmt = conn
-        .prepare("SELECT id, name, calc, blunder, attack, defense, draw, resign FROM custom_opponents WHERE user_id = ?1 ORDER BY id")
+        .prepare("SELECT id, name, calc, blunder, attack, defense, draw, resign, lines FROM custom_opponents WHERE user_id = ?1 ORDER BY id")
         .map_err(err)?;
     let rows = stmt
         .query_map([user_id], |r| {
@@ -272,6 +283,7 @@ pub fn list_custom(conn: &Connection, user_id: i64) -> Res<Vec<CustomSpec>> {
                 defense: r.get(5)?,
                 draw: r.get(6)?,
                 resign: r.get(7)?,
+                lines: decode_lines(&r.get::<_, String>(8)?),
             })
         })
         .map_err(err)?;
@@ -280,7 +292,7 @@ pub fn list_custom(conn: &Connection, user_id: i64) -> Res<Vec<CustomSpec>> {
 
 pub fn list_all_custom(conn: &Connection) -> Res<Vec<CustomSpec>> {
     let mut stmt = conn
-        .prepare("SELECT id, name, calc, blunder, attack, defense, draw, resign FROM custom_opponents ORDER BY id")
+        .prepare("SELECT id, name, calc, blunder, attack, defense, draw, resign, lines FROM custom_opponents ORDER BY id")
         .map_err(err)?;
     let rows = stmt
         .query_map([], |r| {
@@ -293,6 +305,7 @@ pub fn list_all_custom(conn: &Connection) -> Res<Vec<CustomSpec>> {
                 defense: r.get(5)?,
                 draw: r.get(6)?,
                 resign: r.get(7)?,
+                lines: decode_lines(&r.get::<_, String>(8)?),
             })
         })
         .map_err(err)?;
@@ -311,12 +324,13 @@ pub struct FinishedGame {
     pub undo_count: i64,
     pub handicap: Vec<usize>,
     pub ranked: bool,
+    pub ended_at: String,
 }
 
 pub fn finished_all(conn: &Connection) -> Res<Vec<FinishedGame>> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, user_id, opponent_id, seat, player_color, result, COALESCE(reason, ''), moves, undo_count, handicap, ranked
+            "SELECT id, user_id, opponent_id, seat, player_color, result, COALESCE(reason, ''), moves, undo_count, handicap, ranked, COALESCE(ended_at, '')
              FROM games WHERE result IS NOT NULL ORDER BY ended_at, id",
         )
         .map_err(err)?;
@@ -334,10 +348,29 @@ pub fn finished_all(conn: &Connection) -> Res<Vec<FinishedGame>> {
                 undo_count: r.get(8)?,
                 handicap: decode_squares(&r.get::<_, String>(9)?),
                 ranked: r.get(10)?,
+                ended_at: r.get(11)?,
             })
         })
         .map_err(err)?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+}
+
+fn decode_lines(raw: &str) -> Vec<Option<String>> {
+    serde_json::from_str(raw).unwrap_or_default()
+}
+
+fn encode_lines(lines: &[Option<String>]) -> Res<String> {
+    if lines.len() > persona::EVENTS.len() {
+        return Err("台詞格式不正確".into());
+    }
+    let cleaned: Vec<Option<String>> = lines
+        .iter()
+        .map(|l| l.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string))
+        .collect();
+    if cleaned.iter().flatten().any(|t| t.chars().count() > persona::LINE_MAX_CHARS) {
+        return Err(format!("每句台詞最多 {} 個字", persona::LINE_MAX_CHARS));
+    }
+    serde_json::to_string(&cleaned).map_err(err)
 }
 
 pub fn create_custom(conn: &Connection, user_id: i64, spec: &CustomSpec) -> Res<i64> {
@@ -353,9 +386,9 @@ pub fn create_custom(conn: &Connection, user_id: i64, spec: &CustomSpec) -> Res<
         return Err("指標超出範圍".into());
     }
     conn.execute(
-        "INSERT INTO custom_opponents (user_id, name, calc, blunder, attack, defense, draw, resign, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![user_id, name, spec.calc, spec.blunder, spec.attack, spec.defense, spec.draw, spec.resign, now()],
+        "INSERT INTO custom_opponents (user_id, name, calc, blunder, attack, defense, draw, resign, lines, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![user_id, name, spec.calc, spec.blunder, spec.attack, spec.defense, spec.draw, spec.resign, encode_lines(&spec.lines)?, now()],
     )
     .map_err(err)?;
     Ok(conn.last_insert_rowid())
@@ -456,7 +489,7 @@ mod tests {
     }
 
     fn spec(name: &str) -> CustomSpec {
-        CustomSpec { id: 0, name: name.into(), calc: 3, blunder: 1, attack: 4, defense: 2, draw: 0, resign: true }
+        CustomSpec { id: 0, name: name.into(), calc: 3, blunder: 1, attack: 4, defense: 2, draw: 0, resign: true, lines: Vec::new() }
     }
 
     #[test]
@@ -470,6 +503,23 @@ mod tests {
         assert!(delete_custom(&conn, b, id).is_err());
         delete_custom(&conn, a, id).unwrap();
         assert!(list_custom(&conn, a).unwrap().is_empty());
+    }
+
+    #[test]
+    fn custom_lines_are_optional_and_trimmed() {
+        let conn = db::open_in_memory().unwrap();
+        let a = create_user(&conn, "甲", None).unwrap();
+        let mut lines = vec![None; 7];
+        lines[5] = Some("  輸得心服口服  ".to_string());
+        lines[0] = Some("".to_string());
+        create_custom(&conn, a, &CustomSpec { lines, ..spec("小喬") }).unwrap();
+        create_custom(&conn, a, &spec("大喬")).unwrap();
+        let list = list_custom(&conn, a).unwrap();
+        assert_eq!(list[0].lines[5].as_deref(), Some("輸得心服口服"));
+        assert_eq!(list[0].lines[0], None);
+        assert!(list[1].lines.iter().all(Option::is_none));
+        let long = vec![Some("字".repeat(41))];
+        assert!(create_custom(&conn, a, &CustomSpec { lines: long, ..spec("周泰") }).is_err());
     }
 
     #[test]
