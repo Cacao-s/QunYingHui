@@ -53,6 +53,20 @@ cargo test --release       # 測試（含 perft 走法驗證，要 release 才�
 cargo tauri build          # 產生 src-tauri/target/release/qunyinghui.exe
 ```
 
+## 發布（GitHub Actions）
+
+- 推到 `main` 或開 PR：`ci.yml` 在 Windows 上跑全部測試
+- 推 `v` 開頭的 tag：`release.yml` 確認 tag 跟 `tauri.conf.json`、`Cargo.toml` 的版本一致 → 跑測試 → 建置 → 建立 GitHub Release，附上 `QunYingHui-vX.Y.Z-windows-x64.exe`
+- 發新版的步驟：先把 `src-tauri/tauri.conf.json` 與 `src-tauri/Cargo.toml` 的版本改成新版號並 commit，再
+
+```
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+- exe 是單一檔案、免安裝；第一次執行會在同一個資料夾建 `qunyinghui.db`
+- iOS 的自動發布以後再做
+
 ## iOS（要在 macOS 上做）
 
 ```

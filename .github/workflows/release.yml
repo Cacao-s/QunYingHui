@@ -1,0 +1,47 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: src-tauri
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Tag must match the app version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          app=$(sed -nE 's/^\s*"version": "([^"]+)".*/\1/p' tauri.conf.json | head -1)
+          crate=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -1)
+          echo "tag=$tag tauri.conf.json=$app Cargo.toml=$crate"
+          [ "$tag" = "$app" ] && [ "$tag" = "$crate" ] || { echo "::error::tag v$tag does not match tauri.conf.json ($app) / Cargo.toml ($crate)"; exit 1; }
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Build
+        run: cargo build --release --features tauri/custom-protocol
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp target/release/qunyinghui.exe "dist/QunYingHui-${GITHUB_REF_NAME}-windows-x64.exe"
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: src-tauri/dist/*.exe
+          generate_release_notes: true
