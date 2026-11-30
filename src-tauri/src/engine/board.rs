@@ -59,7 +59,12 @@ pub fn side_index(side: i8) -> usize {
 
 #[inline]
 fn in_palace(r: i32, c: i32, side: i8) -> bool {
-    (3..=5).contains(&c) && if side == RED { (7..=9).contains(&r) } else { (0..=2).contains(&r) }
+    (3..=5).contains(&c)
+        && if side == RED {
+            (7..=9).contains(&r)
+        } else {
+            (0..=2).contains(&r)
+        }
 }
 
 #[inline]
@@ -92,7 +97,16 @@ const KNIGHT_MOVES: [(i32, i32, i32, i32); 8] = [
     (-1, 2, 0, 1),
     (1, 2, 0, 1),
 ];
-const KNIGHT_ATTACKS: [(i32, i32); 8] = [(-2, -1), (-2, 1), (2, -1), (2, 1), (-1, -2), (1, -2), (-1, 2), (1, 2)];
+const KNIGHT_ATTACKS: [(i32, i32); 8] = [
+    (-2, -1),
+    (-2, 1),
+    (2, -1),
+    (2, 1),
+    (-1, -2),
+    (1, -2),
+    (-1, 2),
+    (1, 2),
+];
 
 #[rustfmt::skip]
 pub const START: [i8; 90] = [
@@ -245,7 +259,10 @@ pub struct MoveList {
 
 impl MoveList {
     pub fn new() -> Self {
-        Self { moves: [0; MAX_MOVES], len: 0 }
+        Self {
+            moves: [0; MAX_MOVES],
+            len: 0,
+        }
     }
 
     #[inline]
@@ -347,8 +364,17 @@ impl Position {
     }
 
     pub fn from_board(sq: [i8; 90], turn: i8) -> Self {
-        let mut pos =
-            Self { sq, turn, kings: [0, 0], hash: 0, material: 0, style_attack: 0, style_defense: 0, counts: [[0; 8]; 2], hist: Vec::with_capacity(256) };
+        let mut pos = Self {
+            sq,
+            turn,
+            kings: [0, 0],
+            hash: 0,
+            material: 0,
+            style_attack: 0,
+            style_defense: 0,
+            counts: [[0; 8]; 2],
+            hist: Vec::with_capacity(256),
+        };
         for (s, &p) in sq.iter().enumerate() {
             if p == 0 {
                 continue;
@@ -485,7 +511,10 @@ impl Position {
         }
         for &(dr, dc) in &KNIGHT_ATTACKS {
             let (hr, hc) = (r + dr, c + dc);
-            if on_board(hr, hc) && self.sq[at(hr, hc)] == by * KNIGHT && self.sq[at(r + dr.signum(), c + dc.signum())] == 0 {
+            if on_board(hr, hc)
+                && self.sq[at(hr, hc)] == by * KNIGHT
+                && self.sq[at(r + dr.signum(), c + dc.signum())] == 0
+            {
                 return true;
             }
         }
@@ -545,7 +574,10 @@ impl Position {
                 BISHOP => {
                     for &(dr, dc) in &DIAG {
                         let (nr, nc) = (r + 2 * dr, c + 2 * dc);
-                        if on_board(nr, nc) && own_half(nr, side) && self.sq[at(r + dr, c + dc)] == 0 {
+                        if on_board(nr, nc)
+                            && own_half(nr, side)
+                            && self.sq[at(r + dr, c + dc)] == 0
+                        {
                             self.add(list, s, at(nr, nc), side, captures_only);
                         }
                     }
@@ -682,7 +714,11 @@ impl Position {
             self.make(m);
             if self.in_check() {
                 checked[idx] = true;
-            } else if self.chase_targets(mover).iter().any(|t| !before.contains(t)) {
+            } else if self
+                .chase_targets(mover)
+                .iter()
+                .any(|t| !before.contains(t))
+            {
                 chased[idx] = true;
             } else {
                 violating[idx] = false;
@@ -694,8 +730,14 @@ impl Position {
             _ => Violation::Chase,
         };
         match violating {
-            [true, false] => RepVerdict::Loses { side: RED, kind: kind(0) },
-            [false, true] => RepVerdict::Loses { side: BLACK, kind: kind(1) },
+            [true, false] => RepVerdict::Loses {
+                side: RED,
+                kind: kind(0),
+            },
+            [false, true] => RepVerdict::Loses {
+                side: BLACK,
+                kind: kind(1),
+            },
             _ => RepVerdict::Draw,
         }
     }
@@ -711,7 +753,8 @@ impl Position {
         for &m in list.as_slice() {
             let (f, t) = (from_sq(m), to_sq(m));
             let (hunter, prey) = (self.sq[f].abs(), self.sq[t].abs());
-            if matches!(hunter, KING | PAWN) || matches!(prey, KING | PAWN) || targets.contains(&t) {
+            if matches!(hunter, KING | PAWN) || matches!(prey, KING | PAWN) || targets.contains(&t)
+            {
                 continue;
             }
             if !self.make_legal(m) {
@@ -742,11 +785,17 @@ impl Position {
     }
 
     pub fn plies_since_capture(&self) -> usize {
-        self.hist.iter().rev().take_while(|u| u.captured == 0).count()
+        self.hist
+            .iter()
+            .rev()
+            .take_while(|u| u.captured == 0)
+            .count()
     }
 
     pub fn has_attackers(&self, side: i8) -> bool {
-        self.sq.iter().any(|&p| p != 0 && (p > 0) == (side > 0) && matches!(p.abs(), ROOK | KNIGHT | CANNON))
+        self.sq
+            .iter()
+            .any(|&p| p != 0 && (p > 0) == (side > 0) && matches!(p.abs(), ROOK | KNIGHT | CANNON))
     }
 }
 
@@ -800,12 +849,22 @@ mod tests {
                 pos = Position::start();
                 continue;
             }
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let m = moves[(seed >> 33) as usize % moves.len()];
             let before = (pos.style_attack, pos.style_defense);
             pos.make(m);
-            assert_eq!((pos.style_attack, pos.style_defense), pos.compute_style(), "after {m}");
-            assert_eq!(pos.counts, Position::from_board(pos.sq, pos.turn).counts, "counts after {m}");
+            assert_eq!(
+                (pos.style_attack, pos.style_defense),
+                pos.compute_style(),
+                "after {m}"
+            );
+            assert_eq!(
+                pos.counts,
+                Position::from_board(pos.sq, pos.turn).counts,
+                "counts after {m}"
+            );
             pos.unmake();
             assert_eq!((pos.style_attack, pos.style_defense), before);
             pos.make(m);
@@ -820,7 +879,9 @@ mod tests {
         sq[49] = ROOK;
         let mut pos = Position::from_board(sq, RED);
         let moves = pos.legal_moves();
-        assert!(moves.iter().all(|&m| !(from_sq(m) == 49 && col(to_sq(m)) != 4)));
+        assert!(moves
+            .iter()
+            .all(|&m| !(from_sq(m) == 49 && col(to_sq(m)) != 4)));
     }
 
     fn play_cycle(pos: &mut Position, cycle: &[Move], times: usize) {
@@ -865,7 +926,13 @@ mod tests {
         pos.make(mv(53, 8));
         play_cycle(&mut pos, &[mv(4, 13), mv(8, 17), mv(13, 4), mv(17, 8)], 2);
         let since = pos.repeated_since(2).expect("third occurrence");
-        assert_eq!(pos.repetition_verdict(since), RepVerdict::Loses { side: RED, kind: Violation::Check });
+        assert_eq!(
+            pos.repetition_verdict(since),
+            RepVerdict::Loses {
+                side: RED,
+                kind: Violation::Check
+            }
+        );
     }
 
     #[test]
@@ -877,7 +944,13 @@ mod tests {
         pos.make(mv(53, 8));
         play_cycle(&mut pos, &[mv(4, 13), mv(8, 44), mv(13, 4), mv(44, 8)], 2);
         let since = pos.repeated_since(2).expect("third occurrence");
-        assert_eq!(pos.repetition_verdict(since), RepVerdict::Loses { side: RED, kind: Violation::Mixed });
+        assert_eq!(
+            pos.repetition_verdict(since),
+            RepVerdict::Loses {
+                side: RED,
+                kind: Violation::Mixed
+            }
+        );
     }
 
     #[test]
@@ -886,8 +959,18 @@ mod tests {
         sq[55] = ROOK;
         sq[27] = -KNIGHT;
         let mut pos = Position::from_board(sq, RED);
-        play_cycle(&mut pos, &[mv(55, 54), mv(27, 10), mv(54, 55), mv(10, 27)], 2);
+        play_cycle(
+            &mut pos,
+            &[mv(55, 54), mv(27, 10), mv(54, 55), mv(10, 27)],
+            2,
+        );
         let since = pos.repeated_since(2).expect("third occurrence");
-        assert_eq!(pos.repetition_verdict(since), RepVerdict::Loses { side: RED, kind: Violation::Chase });
+        assert_eq!(
+            pos.repetition_verdict(since),
+            RepVerdict::Loses {
+                side: RED,
+                kind: Violation::Chase
+            }
+        );
     }
 }

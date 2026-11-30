@@ -10,9 +10,23 @@ pub struct Decision {
     pub info: AiInfo,
 }
 
-pub fn decide(pos: &mut Position, hero: &Persona, searcher: &mut Searcher, roll: u64) -> Option<Decision> {
+pub fn decide(
+    pos: &mut Position,
+    hero: &Persona,
+    searcher: &mut Searcher,
+    roll: u64,
+) -> Option<Decision> {
     if let Some(m) = book::pick(pos, hero.attack, hero.defense, roll) {
-        return Some(Decision { mv: m, resign: false, info: AiInfo { book: true, depth: 0, score: 0, nodes: 0 } });
+        return Some(Decision {
+            mv: m,
+            resign: false,
+            info: AiInfo {
+                book: true,
+                depth: 0,
+                score: 0,
+                nodes: 0,
+            },
+        });
     }
 
     let ahead_by = pos.material * pos.turn as i32;
@@ -30,7 +44,16 @@ pub fn decide(pos: &mut Position, hero: &Persona, searcher: &mut Searcher, roll:
     };
 
     let resign = hero.resign_at.is_some_and(|limit| score < -limit);
-    Some(Decision { mv, resign, info: AiInfo { book: false, depth, score, nodes } })
+    Some(Decision {
+        mv,
+        resign,
+        info: AiInfo {
+            book: false,
+            depth,
+            score,
+            nodes,
+        },
+    })
 }
 
 #[cfg(test)]
@@ -56,7 +79,16 @@ mod tests {
         let mut searcher = Searcher::new(16);
         for roll in 0..5 {
             let mut pos = hanging_rook_position();
-            let d = decide(&mut pos, &Persona { calc: 2, ..hero.clone() }, &mut searcher, roll).unwrap();
+            let d = decide(
+                &mut pos,
+                &Persona {
+                    calc: 2,
+                    ..hero.clone()
+                },
+                &mut searcher,
+                roll,
+            )
+            .unwrap();
             assert_eq!(d.mv, mv(81, 36));
         }
     }
@@ -89,7 +121,11 @@ mod tests {
         let mut roll = seed;
         for _ in 0..240 {
             let red_to_move = pos.turn == RED;
-            let hero = if red_to_move == stronger_red { stronger } else { weaker };
+            let hero = if red_to_move == stronger_red {
+                stronger
+            } else {
+                weaker
+            };
             let stronger_to_move = red_to_move == stronger_red;
             if pos.legal_moves().is_empty() {
                 return if stronger_to_move { 0.0 } else { 1.0 };
@@ -109,7 +145,9 @@ mod tests {
             if pos.plies_since_capture() >= 120 {
                 return 0.5;
             }
-            roll = roll.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            roll = roll
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let searcher = &mut searchers[side_index(pos.turn)];
             let d = decide(&mut pos, hero, searcher, roll >> 11).expect("legal move exists");
             if d.resign {
@@ -130,11 +168,20 @@ mod tests {
     #[test]
     #[ignore]
     fn calibrate_hero_ratings() {
-        let games: u64 = std::env::var("QYH_GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(24);
-        let scale: u64 = std::env::var("QYH_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
+        let games: u64 = std::env::var("QYH_GAMES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(24);
+        let scale: u64 = std::env::var("QYH_SCALE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(10);
         let heroes: Vec<Persona> = crate::persona::builtins()
             .into_iter()
-            .map(|p| Persona { think_ms: (p.think_ms / scale).max(10), ..p })
+            .map(|p| Persona {
+                think_ms: (p.think_ms / scale).max(10),
+                ..p
+            })
             .collect();
         let mut rating = 0.0;
         println!("{} {:.0}", heroes[0].name, rating);
@@ -155,11 +202,18 @@ mod tests {
                     })
                 })
                 .collect();
-            let score = handles.into_iter().map(|h| h.join().expect("thread")).sum::<f64>() / games as f64;
+            let score = handles
+                .into_iter()
+                .map(|h| h.join().expect("thread"))
+                .sum::<f64>()
+                / games as f64;
             let clamped = score.clamp(0.04, 0.96);
             let diff = 1000.0 * (clamped / (1.0 - clamped)).log10();
             rating += diff;
-            println!("{} vs {}: stronger scores {:.3} -> +{:.0}, {} {:.0}", stronger.name, weaker.name, score, diff, stronger.name, rating);
+            println!(
+                "{} vs {}: stronger scores {:.3} -> +{:.0}, {} {:.0}",
+                stronger.name, weaker.name, score, diff, stronger.name, rating
+            );
         }
     }
 
@@ -174,8 +228,20 @@ mod tests {
         let liu = builtin_by_id("liu-shan").unwrap();
         let cao = builtin_by_id("cao-cao").unwrap();
         let mut searcher = Searcher::new(16);
-        assert!(decide(&mut Position::from_board(sq, BLACK), &liu, &mut searcher, 1).unwrap().resign);
-        assert!(!decide(&mut Position::from_board(sq, BLACK), &Persona { calc: 2, ..cao }, &mut searcher, 1).unwrap().resign);
+        assert!(
+            decide(&mut Position::from_board(sq, BLACK), &liu, &mut searcher, 1)
+                .unwrap()
+                .resign
+        );
+        assert!(
+            !decide(
+                &mut Position::from_board(sq, BLACK),
+                &Persona { calc: 2, ..cao },
+                &mut searcher,
+                1
+            )
+            .unwrap()
+            .resign
+        );
     }
 }
-

@@ -26,7 +26,10 @@ pub fn validate_handicap(squares: &[usize]) -> Res<Option<i8>> {
 }
 
 pub fn handicap_side(squares: &[usize]) -> Option<i8> {
-    squares.first().map(|&s| START[s].signum()).filter(|&side| side != 0)
+    squares
+        .first()
+        .map(|&s| START[s].signum())
+        .filter(|&side| side != 0)
 }
 
 pub fn replay(handicap: &[usize], moves: &[u16]) -> Res<Position> {
@@ -43,11 +46,17 @@ pub fn replay(handicap: &[usize], moves: &[u16]) -> Res<Position> {
 pub fn ending(pos: &mut Position) -> Option<Ending> {
     if pos.legal_moves().is_empty() {
         let reason = if pos.in_check() { "將死" } else { "困斃" };
-        return Some(Ending { winner: -pos.turn, reason });
+        return Some(Ending {
+            winner: -pos.turn,
+            reason,
+        });
     }
     if let Some(since) = pos.repeated_since(2) {
         return Some(match pos.repetition_verdict(since) {
-            RepVerdict::Draw => Ending { winner: 0, reason: "同一局面重複三次" },
+            RepVerdict::Draw => Ending {
+                winner: 0,
+                reason: "同一局面重複三次",
+            },
             RepVerdict::Loses { side, kind } => Ending {
                 winner: -side,
                 reason: match kind {
@@ -59,7 +68,10 @@ pub fn ending(pos: &mut Position) -> Option<Ending> {
         });
     }
     if pos.plies_since_capture() >= 120 {
-        return Some(Ending { winner: 0, reason: "六十回合未吃子" });
+        return Some(Ending {
+            winner: 0,
+            reason: "六十回合未吃子",
+        });
     }
     None
 }
@@ -88,14 +100,21 @@ pub fn view(row: &GameRow, finished: Option<(&str, &str)>, ai: Option<AiInfo>) -
     let mut pos = Position::start_without(&row.handicap);
     let mut moves = Vec::with_capacity(row.moves.len());
     for &m in &row.moves {
-        moves.push(MoveView { from: from_sq(m), to: to_sq(m), text: notation::chinese(&pos, m) });
+        moves.push(MoveView {
+            from: from_sq(m),
+            to: to_sq(m),
+            text: notation::chinese(&pos, m),
+        });
         pos.make(m);
     }
     let check_square = pos.in_check().then(|| pos.kings[side_index(pos.turn)]);
     let legal = if finished.is_some() || pos.turn != row.player_color {
         Vec::new()
     } else {
-        pos.legal_moves().into_iter().map(|m| [from_sq(m), to_sq(m)]).collect()
+        pos.legal_moves()
+            .into_iter()
+            .map(|m| [from_sq(m), to_sq(m)])
+            .collect()
     };
     Ok(GameView {
         id: row.id,
@@ -126,7 +145,17 @@ mod tests {
 
     #[test]
     fn counts_moves_made_by_player() {
-        let row = |color, n| GameRow { id: 1, opponent_id: "x".into(), player_color: color, moves: vec![0; n], undo_count: 0, mood: 0, seat: None, handicap: Vec::new(), ranked: true };
+        let row = |color, n| GameRow {
+            id: 1,
+            opponent_id: "x".into(),
+            player_color: color,
+            moves: vec![0; n],
+            undo_count: 0,
+            mood: 0,
+            seat: None,
+            handicap: Vec::new(),
+            ranked: true,
+        };
         assert_eq!(player_moves(&row(RED, 0)), 0);
         assert_eq!(player_moves(&row(RED, 1)), 1);
         assert_eq!(player_moves(&row(BLACK, 1)), 0);
@@ -135,7 +164,17 @@ mod tests {
 
     #[test]
     fn undo_only_on_players_turn_after_a_player_move() {
-        let row = |color, n| GameRow { id: 1, opponent_id: "x".into(), player_color: color, moves: vec![0; n], undo_count: 0, mood: 0, seat: None, handicap: Vec::new(), ranked: true };
+        let row = |color, n| GameRow {
+            id: 1,
+            opponent_id: "x".into(),
+            player_color: color,
+            moves: vec![0; n],
+            undo_count: 0,
+            mood: 0,
+            seat: None,
+            handicap: Vec::new(),
+            ranked: true,
+        };
         assert!(!can_undo(&row(RED, 0)));
         assert!(!can_undo(&row(RED, 1)));
         assert!(can_undo(&row(RED, 2)));

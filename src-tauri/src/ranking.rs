@@ -58,7 +58,9 @@ pub fn account_start() -> f64 {
 }
 
 pub fn custom_start(think_ms: u64, blunder: u8) -> f64 {
-    (-2236.0 + 1080.0 * (think_ms.max(10) as f64).ln() - 268.0 * blunder as f64).max(FLOOR).round()
+    (-2236.0 + 1080.0 * (think_ms.max(10) as f64).ln() - 268.0 * blunder as f64)
+        .max(FLOOR)
+        .round()
 }
 
 pub fn hero_start(hero: &persona::Persona) -> f64 {
@@ -70,7 +72,10 @@ pub fn hero_start(hero: &persona::Persona) -> f64 {
 }
 
 pub fn handicap_rating(squares: &[usize]) -> f64 {
-    squares.iter().map(|&s| HANDICAP_RATING[crate::engine::board::START[s].unsigned_abs() as usize]).sum()
+    squares
+        .iter()
+        .map(|&s| HANDICAP_RATING[crate::engine::board::START[s].unsigned_abs() as usize])
+        .sum()
 }
 
 pub fn expected(ours: f64, theirs: f64) -> f64 {
@@ -88,7 +93,8 @@ pub fn deltas(ours: f64, theirs: f64, f: &GameFacts) -> (f64, f64) {
     let margin_bonus = (winner_margin / MARGIN_UNIT).min(0.3);
     let quick_bonus = (QUICK_PLIES.saturating_sub(f.plies) as f64 * 0.005).min(0.2);
     let quality = 1.0 + margin_bonus + if f.decisive { 0.15 } else { 0.0 } + quick_bonus;
-    let severity = 1.0 + margin_bonus + if f.decisive { 0.1 } else { 0.0 } - if f.plies >= LONG_PLIES { 0.1 } else { 0.0 };
+    let severity = 1.0 + margin_bonus + if f.decisive { 0.1 } else { 0.0 }
+        - if f.plies >= LONG_PLIES { 0.1 } else { 0.0 };
     let winner_expected = if we_won { e } else { 1.0 - e };
     let base = K * (1.0 - winner_expected);
     if we_won {
@@ -131,16 +137,34 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
     let mut entries: HashMap<String, (ChronicleEntry, f64)> = HashMap::new();
     for user in store::list_users(conn)? {
         let id = account_id(user.id);
-        let entry = ChronicleEntry { id: id.clone(), name: user.name, account: true, rating: 0, wins: 0, losses: 0, draws: 0 };
+        let entry = ChronicleEntry {
+            id: id.clone(),
+            name: user.name,
+            account: true,
+            rating: 0,
+            wins: 0,
+            losses: 0,
+            draws: 0,
+        };
         entries.insert(id, (entry, account_start()));
     }
     let customs = store::list_all_custom(conn)?;
-    let heroes = persona::builtins().into_iter().chain(customs.iter().map(persona::from_custom));
+    let heroes = persona::builtins()
+        .into_iter()
+        .chain(customs.iter().map(persona::from_custom));
     let mut hero_starts = Vec::new();
     for hero in heroes {
         let start = hero_start(&hero);
         hero_starts.push((hero.id.clone(), start));
-        let entry = ChronicleEntry { id: hero.id.clone(), name: hero.name, account: false, rating: 0, wins: 0, losses: 0, draws: 0 };
+        let entry = ChronicleEntry {
+            id: hero.id.clone(),
+            name: hero.name,
+            account: false,
+            rating: 0,
+            wins: 0,
+            losses: 0,
+            draws: 0,
+        };
         entries.insert(hero.id, (entry, start));
     }
 
@@ -196,12 +220,15 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
         let new_ours = (our_rating + d_ours).max(FLOOR);
         let new_theirs = (their_rating + d_theirs).max(FLOOR);
         game_deltas.insert(game.id, (new_ours - our_rating).round() as i32);
-        for (id, rating, result) in [(&ours, new_ours, outcome), (&theirs, new_theirs, 1.0 - outcome)] {
+        for (id, rating, result) in [
+            (&ours, new_ours, outcome),
+            (&theirs, new_theirs, 1.0 - outcome),
+        ] {
             let slot = entries.get_mut(id).expect("checked above");
             slot.1 = rating;
             match result {
-                r if r == 1.0 => slot.0.wins += 1,
-                r if r == 0.0 => slot.0.losses += 1,
+                1.0 => slot.0.wins += 1,
+                0.0 => slot.0.losses += 1,
                 _ => slot.0.draws += 1,
             }
         }
@@ -219,7 +246,11 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
         })
         .collect();
     list.sort_by(|a, b| b.rating.cmp(&a.rating).then_with(|| a.name.cmp(&b.name)));
-    Ok(Chronicle { entries: list, game_deltas, unranked })
+    Ok(Chronicle {
+        entries: list,
+        game_deltas,
+        unranked,
+    })
 }
 
 #[cfg(test)]
@@ -228,7 +259,12 @@ mod tests {
     use crate::db;
 
     fn facts(outcome: f64) -> GameFacts {
-        GameFacts { outcome, margin: 0, decisive: false, plies: 120 }
+        GameFacts {
+            outcome,
+            margin: 0,
+            decisive: false,
+            plies: 120,
+        }
     }
 
     fn finished(conn: &Connection, user: i64, opponent: &str, result: &str) -> i64 {
@@ -251,10 +287,26 @@ mod tests {
     #[test]
     fn winning_well_earns_more_and_losing_badly_costs_more() {
         let plain = deltas(3000.0, 3000.0, &facts(1.0));
-        let crushing = deltas(3000.0, 3000.0, &GameFacts { outcome: 1.0, margin: 900, decisive: true, plies: 50 });
+        let crushing = deltas(
+            3000.0,
+            3000.0,
+            &GameFacts {
+                outcome: 1.0,
+                margin: 900,
+                decisive: true,
+                plies: 50,
+            },
+        );
         assert!(crushing.0 > plain.0);
         assert!(crushing.1 < plain.1);
-        let resisted = deltas(3000.0, 3000.0, &GameFacts { plies: 200, ..facts(0.0) });
+        let resisted = deltas(
+            3000.0,
+            3000.0,
+            &GameFacts {
+                plies: 200,
+                ..facts(0.0)
+            },
+        );
         assert!(resisted.0 > deltas(3000.0, 3000.0, &facts(0.0)).0);
     }
 
@@ -300,7 +352,10 @@ mod tests {
         store::finish_game(&conn, undone, &[], "win", "認輸").unwrap();
         let c = compute(&conn).unwrap();
         assert!(!c.unranked.contains_key(&undone));
-        assert_eq!(c.game_deltas[&undone], (clean_gain as f64 * 0.75 - 10.0).round() as i32);
+        assert_eq!(
+            c.game_deltas[&undone],
+            (clean_gain as f64 * 0.75 - 10.0).round() as i32
+        );
     }
 
     #[test]
@@ -319,7 +374,10 @@ mod tests {
         assert!(c.game_deltas.is_empty());
         let cao = c.entries.iter().find(|e| e.id == "cao-cao").unwrap();
         assert_eq!((cao.wins, cao.losses), (0, 0));
-        assert_eq!(cao.rating, hero_start(&persona::builtin_by_id("cao-cao").unwrap()) as i32);
+        assert_eq!(
+            cao.rating,
+            hero_start(&persona::builtin_by_id("cao-cao").unwrap()) as i32
+        );
     }
 
     #[test]
@@ -362,25 +420,54 @@ mod tests {
         let user = store::create_user(&conn, "甲", None).unwrap();
         finished(&conn, user, "cao-cao", "win");
         let before = compute(&conn).unwrap();
-        let me_before = before.entries.iter().find(|e| e.id == account_id(user)).unwrap().rating;
-        let cao_before = before.entries.iter().find(|e| e.id == "cao-cao").unwrap().rating;
+        let me_before = before
+            .entries
+            .iter()
+            .find(|e| e.id == account_id(user))
+            .unwrap()
+            .rating;
+        let cao_before = before
+            .entries
+            .iter()
+            .find(|e| e.id == "cao-cao")
+            .unwrap()
+            .rating;
         let cao_start = hero_start(&persona::builtin_by_id("cao-cao").unwrap()) as i32;
         assert!(cao_before < cao_start);
 
-        conn.execute("UPDATE games SET ended_at = '2000-01-01 00:00:00'", []).unwrap();
+        conn.execute("UPDATE games SET ended_at = '2000-01-01 00:00:00'", [])
+            .unwrap();
         store::add_rating_reset(&conn).unwrap();
         let after = compute(&conn).unwrap();
-        assert_eq!(after.entries.iter().find(|e| e.id == account_id(user)).unwrap().rating, me_before);
+        assert_eq!(
+            after
+                .entries
+                .iter()
+                .find(|e| e.id == account_id(user))
+                .unwrap()
+                .rating,
+            me_before
+        );
         let cao = after.entries.iter().find(|e| e.id == "cao-cao").unwrap();
         assert_eq!((cao.rating, cao.losses), (cao_start, 1));
     }
 
     #[test]
     fn cao_cao_starts_on_top_and_accounts_start_with_liu_shan() {
-        let top = HERO_START.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        let top = HERO_START
+            .iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
         assert_eq!(top.0, "cao-cao");
         assert!(HERO_START.windows(2).all(|w| w[0].1 < w[1].1));
-        assert_eq!(account_start(), HERO_START.iter().find(|(id, _)| *id == "liu-shan").unwrap().1);
+        assert_eq!(
+            account_start(),
+            HERO_START
+                .iter()
+                .find(|(id, _)| *id == "liu-shan")
+                .unwrap()
+                .1
+        );
         let ids: Vec<String> = persona::builtins().into_iter().map(|p| p.id).collect();
         assert!(ids.iter().all(|id| HERO_START.iter().any(|(h, _)| h == id)));
     }
@@ -392,7 +479,10 @@ mod tests {
         for (id, measured) in HERO_START.iter().filter(|(id, _)| *id != "guan-yu") {
             let hero = persona::builtin_by_id(id).unwrap();
             let fitted = custom_start(hero.think_ms, hero.blunder);
-            assert!((fitted - measured).abs() <= 120.0, "{id}: fitted {fitted} vs measured {measured}");
+            assert!(
+                (fitted - measured).abs() <= 120.0,
+                "{id}: fitted {fitted} vs measured {measured}"
+            );
         }
     }
 

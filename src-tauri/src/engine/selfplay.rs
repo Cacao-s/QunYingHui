@@ -20,7 +20,9 @@ fn mix(mut z: u64) -> u64 {
 
 fn is_cannon_raid(pos: &Position, m: Move) -> bool {
     let p = pos.sq[from_sq(m)];
-    p.abs() == CANNON && crossed_river(row(to_sq(m)), p.signum()) && !crossed_river(row(from_sq(m)), p.signum())
+    p.abs() == CANNON
+        && crossed_river(row(to_sq(m)), p.signum())
+        && !crossed_river(row(from_sq(m)), p.signum())
 }
 
 pub fn play_game(styles: [Style; 2], ms: u64, seed: u64) -> (i8, [u32; 2]) {
@@ -44,7 +46,8 @@ pub fn play_game(styles: [Style; 2], ms: u64, seed: u64) -> (i8, [u32; 2]) {
         let m = match book::pick(&pos, 3, 3, mix(seed ^ ply)) {
             Some(m) => m,
             None => {
-                let r = searchers[side].think(&mut pos, styles[side], Duration::from_millis(ms), 64);
+                let r =
+                    searchers[side].think(&mut pos, styles[side], Duration::from_millis(ms), 64);
                 if r.score.abs() >= WIN && r.score.abs() <= MATE && ply > 200 {
                     return (if r.score > 0 { pos.turn } else { -pos.turn }, raids);
                 }
@@ -57,7 +60,16 @@ pub fn play_game(styles: [Style; 2], ms: u64, seed: u64) -> (i8, [u32; 2]) {
         pos.make(m);
     }
     let lead = pos.material;
-    (if lead > 300 { RED } else if lead < -300 { BLACK } else { 0 }, raids)
+    (
+        if lead > 300 {
+            RED
+        } else if lead < -300 {
+            BLACK
+        } else {
+            0
+        },
+        raids,
+    )
 }
 
 pub fn run_match(a: Style, b: Style, games: u32, ms: u64, threads: u32) -> MatchResult {
@@ -85,7 +97,12 @@ pub fn run_match(a: Style, b: Style, games: u32, ms: u64, threads: u32) -> Match
             })
         })
         .collect();
-    let mut result = MatchResult { wins: 0, draws: 0, losses: 0, early_cannon_raids: [0; 2] };
+    let mut result = MatchResult {
+        wins: 0,
+        draws: 0,
+        losses: 0,
+        early_cannon_raids: [0; 2],
+    };
     for h in handles {
         let (w, d, l, r) = h.join().expect("match thread");
         result.wins += w;
@@ -102,8 +119,14 @@ mod tests {
     use super::*;
 
     fn report(label: &str, a: Style, b: Style) {
-        let games = std::env::var("QYH_GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
-        let ms = std::env::var("QYH_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
+        let games = std::env::var("QYH_GAMES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(40);
+        let ms = std::env::var("QYH_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(150);
         let r = run_match(a, b, games, ms, 8);
         println!(
             "{label}: A {}W {}D {}L  (games {games}, {ms}ms)  early cannon raids A {} B {}",
@@ -114,28 +137,58 @@ mod tests {
     #[test]
     #[ignore]
     fn cao_style_vs_neutral() {
-        let cao = Style { attack: 70, defense: 70, contempt: 20, quiesce: true, ..Style::default() };
+        let cao = Style {
+            attack: 70,
+            defense: 70,
+            contempt: 20,
+            quiesce: true,
+            ..Style::default()
+        };
         report("cao(70/70) vs neutral", cao, Style::default());
     }
 
     #[test]
     #[ignore]
     fn sima_style_vs_neutral() {
-        let sima = Style { attack: 28, defense: 70, contempt: -20, quiesce: true, ..Style::default() };
+        let sima = Style {
+            attack: 28,
+            defense: 70,
+            contempt: -20,
+            quiesce: true,
+            ..Style::default()
+        };
         report("sima(28/70) vs neutral", sima, Style::default());
     }
 
     #[test]
     #[ignore]
     fn attack_only_vs_neutral() {
-        let att = Style { attack: 70, defense: 0, contempt: 0, quiesce: true, ..Style::default() };
+        let att = Style {
+            attack: 70,
+            defense: 0,
+            contempt: 0,
+            quiesce: true,
+            ..Style::default()
+        };
         report("attack70 vs neutral", att, Style::default());
     }
 
     #[test]
     #[ignore]
     fn style_search_speed() {
-        for (label, style) in [("neutral", Style::default()), ("styled", Style { attack: 10, defense: 10, contempt: 0, quiesce: true, ..Style::default() })] {
+        for (label, style) in [
+            ("neutral", Style::default()),
+            (
+                "styled",
+                Style {
+                    attack: 10,
+                    defense: 10,
+                    contempt: 0,
+                    quiesce: true,
+                    ..Style::default()
+                },
+            ),
+        ] {
             let mut pos = Position::start();
             pos.make(book::parse_iccs("h2e2").unwrap());
             pos.make(book::parse_iccs("h9g7").unwrap());
@@ -143,16 +196,41 @@ mod tests {
             let started = std::time::Instant::now();
             let r = s.think(&mut pos, style, Duration::from_secs(120), 11);
             let ms = started.elapsed().as_millis().max(1);
-            println!("{label}: depth {} nodes {} time {}ms nps {}k", r.depth, r.nodes, ms, r.nodes as u128 / ms);
+            println!(
+                "{label}: depth {} nodes {} time {}ms nps {}k",
+                r.depth,
+                r.nodes,
+                ms,
+                r.nodes as u128 / ms
+            );
         }
     }
 
     #[test]
     #[ignore]
     fn custom_style_vs_neutral() {
-        let get = |k: &str, d: i32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-        let style = Style { attack: get("QYH_ATK", 25), defense: get("QYH_DEF", 25), contempt: get("QYH_CON", 0), quiesce: true, trade: get("QYH_TRADE", 0), favorite: get("QYH_FAV", 0) as i8 };
-        report(&format!("custom({}/{}/{}) vs neutral", style.attack, style.defense, style.contempt), style, Style::default());
+        let get = |k: &str, d: i32| {
+            std::env::var(k)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(d)
+        };
+        let style = Style {
+            attack: get("QYH_ATK", 25),
+            defense: get("QYH_DEF", 25),
+            contempt: get("QYH_CON", 0),
+            quiesce: true,
+            trade: get("QYH_TRADE", 0),
+            favorite: get("QYH_FAV", 0) as i8,
+        };
+        report(
+            &format!(
+                "custom({}/{}/{}) vs neutral",
+                style.attack, style.defense, style.contempt
+            ),
+            style,
+            Style::default(),
+        );
     }
 
     fn handicap_game(removed: &[usize], ms: u64, seed: u64) -> i8 {
@@ -178,7 +256,10 @@ mod tests {
                 rng = mix(rng);
                 legal[(rng % legal.len() as u64) as usize]
             } else {
-                searchers[side].think(&mut pos, Style::default(), Duration::from_millis(ms), 64).mv.expect("legal")
+                searchers[side]
+                    .think(&mut pos, Style::default(), Duration::from_millis(ms), 64)
+                    .mv
+                    .expect("legal")
             };
             pos.make(m);
         }
@@ -204,26 +285,52 @@ mod tests {
                     let mut g = t;
                     while g < games {
                         let winner = handicap_game(&removed, ms, g as u64 * 7919 + 13);
-                        score += if winner == 0 { 0.5 } else if winner == giver { 0.0 } else { 1.0 };
+                        score += if winner == 0 {
+                            0.5
+                        } else if winner == giver {
+                            0.0
+                        } else {
+                            1.0
+                        };
                         g += threads;
                     }
                     score
                 })
             })
             .collect();
-        handles.into_iter().map(|h| h.join().expect("thread")).sum::<f64>() / games as f64
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("thread"))
+            .sum::<f64>()
+            / games as f64
     }
 
     #[test]
     #[ignore]
     fn measure_handicap_value() {
-        let games = std::env::var("QYH_GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
-        let ms = std::env::var("QYH_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(100);
+        let games = std::env::var("QYH_GAMES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(32);
+        let ms = std::env::var("QYH_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(100);
         let which = std::env::var("QYH_SET").unwrap_or_default();
         let sets: Vec<(&str, Vec<usize>)> = if which == "2" {
-            vec![("單炮", vec![70]), ("雙士", vec![84, 86]), ("單象", vec![83]), ("雙兵", vec![54, 56]), ("單兵", vec![58])]
+            vec![
+                ("單炮", vec![70]),
+                ("雙士", vec![84, 86]),
+                ("單象", vec![83]),
+                ("雙兵", vec![54, 56]),
+                ("單兵", vec![58]),
+            ]
         } else {
-            vec![("單車", vec![81usize]), ("單馬", vec![82]), ("雙兵", vec![54, 56])]
+            vec![
+                ("單車", vec![81usize]),
+                ("單馬", vec![82]),
+                ("雙兵", vec![54, 56]),
+            ]
         };
         for (label, removed) in sets {
             let s = receiver_score(&removed, games, ms);

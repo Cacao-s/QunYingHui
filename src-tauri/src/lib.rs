@@ -26,7 +26,10 @@ fn db_path(_app: &tauri::App) -> PathBuf {
 
 #[cfg(any(mobile, target_os = "macos"))]
 fn db_path(app: &tauri::App) -> PathBuf {
-    app.path().app_data_dir().map(|dir| dir.join("qunyinghui.db")).unwrap_or_else(|_| PathBuf::from("qunyinghui.db"))
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join("qunyinghui.db"))
+        .unwrap_or_else(|_| PathBuf::from("qunyinghui.db"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -34,7 +37,13 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let conn = db::open(&db_path(app))?;
-            tauri::Manager::manage(app, AppState { conn: Mutex::new(conn), searcher: Mutex::new(Searcher::new(20)) });
+            tauri::Manager::manage(
+                app,
+                AppState {
+                    conn: Mutex::new(conn),
+                    searcher: Mutex::new(Searcher::new(20)),
+                },
+            );
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

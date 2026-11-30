@@ -26,12 +26,25 @@ pub struct Style {
 
 impl Default for Style {
     fn default() -> Self {
-        Self { attack: 0, defense: 0, contempt: 0, quiesce: true, favorite: 0, trade: 0 }
+        Self {
+            attack: 0,
+            defense: 0,
+            contempt: 0,
+            quiesce: true,
+            favorite: 0,
+            trade: 0,
+        }
     }
 }
 
 pub const FAVOR_BONUS: i32 = 30;
-const FULL_PIECES: i32 = 2 * 2 * (VALUE[ROOK as usize] + VALUE[CANNON as usize] + VALUE[KNIGHT as usize] + VALUE[ADVISOR as usize] + VALUE[BISHOP as usize]);
+const FULL_PIECES: i32 = 2
+    * 2
+    * (VALUE[ROOK as usize]
+        + VALUE[CANNON as usize]
+        + VALUE[KNIGHT as usize]
+        + VALUE[ADVISOR as usize]
+        + VALUE[BISHOP as usize]);
 
 pub fn flavor_terms(pos: &Position, style: &Style) -> i32 {
     let mut score = 0;
@@ -42,7 +55,10 @@ pub fn flavor_terms(pos: &Position, style: &Style) -> i32 {
     if style.trade != 0 {
         let remaining: i32 = [ROOK, CANNON, KNIGHT, ADVISOR, BISHOP]
             .iter()
-            .map(|&t| (pos.counts[0][t as usize] as i32 + pos.counts[1][t as usize] as i32) * VALUE[t as usize])
+            .map(|&t| {
+                (pos.counts[0][t as usize] as i32 + pos.counts[1][t as usize] as i32)
+                    * VALUE[t as usize]
+            })
             .sum();
         let simplified = (FULL_PIECES - remaining).max(0);
         score += pos.material * simplified / FULL_PIECES * style.trade / 10;
@@ -117,7 +133,13 @@ impl Searcher {
         }
     }
 
-    pub fn think(&mut self, pos: &mut Position, style: Style, time: Duration, max_depth: i32) -> SearchResult {
+    pub fn think(
+        &mut self,
+        pos: &mut Position,
+        style: Style,
+        time: Duration,
+        max_depth: i32,
+    ) -> SearchResult {
         let start = Instant::now();
         self.style = style;
         self.root_side = pos.turn;
@@ -129,8 +151,22 @@ impl Searcher {
 
         let legal = pos.legal_moves();
         match legal.len() {
-            0 => return SearchResult { mv: None, score: -MATE, depth: 0, nodes: 0 },
-            1 => return SearchResult { mv: Some(legal[0]), score: 0, depth: 0, nodes: 0 },
+            0 => {
+                return SearchResult {
+                    mv: None,
+                    score: -MATE,
+                    depth: 0,
+                    nodes: 0,
+                }
+            }
+            1 => {
+                return SearchResult {
+                    mv: Some(legal[0]),
+                    score: 0,
+                    depth: 0,
+                    nodes: 0,
+                }
+            }
             _ => {}
         }
 
@@ -152,14 +188,25 @@ impl Searcher {
                 break;
             }
         }
-        SearchResult { mv: Some(best), score, depth: depth_done, nodes: self.nodes }
+        SearchResult {
+            mv: Some(best),
+            score,
+            depth: depth_done,
+            nodes: self.nodes,
+        }
     }
 
     pub fn nodes(&self) -> u64 {
         self.nodes
     }
 
-    pub fn rank_root(&mut self, pos: &mut Position, style: Style, time: Duration, max_depth: i32) -> (Vec<(Move, i32)>, i32) {
+    pub fn rank_root(
+        &mut self,
+        pos: &mut Position,
+        style: Style,
+        time: Duration,
+        max_depth: i32,
+    ) -> (Vec<(Move, i32)>, i32) {
         let start = Instant::now();
         self.style = style;
         self.root_side = pos.turn;
@@ -188,7 +235,7 @@ impl Searcher {
                 for &(m, _) in &ranked[scored.len()..] {
                     scored.push((m, -INF));
                 }
-                scored.sort_by(|a, b| b.1.cmp(&a.1));
+                scored.sort_by_key(|a| std::cmp::Reverse(a.1));
                 ranked = scored;
                 depth_done = depth;
             }
@@ -201,7 +248,8 @@ impl Searcher {
 
     fn evaluate(&self, pos: &Position) -> i32 {
         let mut score = pos.material;
-        score += (pos.style_attack * self.style.attack + pos.style_defense * self.style.defense) / 100;
+        score +=
+            (pos.style_attack * self.style.attack + pos.style_defense * self.style.defense) / 100;
         score += flavor_terms(pos, &self.style);
         score * pos.turn as i32 + TEMPO
     }
@@ -228,8 +276,9 @@ impl Searcher {
         }
         let victim = pos.sq[to_sq(m)];
         if victim != 0 {
-            let attacker = pos.sq[from_sq(m)].abs() as usize;
-            return (1 << 29) + ORDER_VALUE[victim.unsigned_abs() as usize] * 16 - ORDER_VALUE[attacker];
+            let attacker = pos.sq[from_sq(m)].unsigned_abs() as usize;
+            return (1 << 29) + ORDER_VALUE[victim.unsigned_abs() as usize] * 16
+                - ORDER_VALUE[attacker];
         }
         if m == self.killers[ply][0] {
             1 << 28
@@ -240,7 +289,15 @@ impl Searcher {
         }
     }
 
-    fn search(&mut self, pos: &mut Position, mut depth: i32, mut alpha: i32, beta: i32, ply: usize, null_ok: bool) -> i32 {
+    fn search(
+        &mut self,
+        pos: &mut Position,
+        mut depth: i32,
+        mut alpha: i32,
+        beta: i32,
+        ply: usize,
+        null_ok: bool,
+    ) -> i32 {
         if self.tick() {
             return 0;
         }
@@ -267,7 +324,11 @@ impl Searcher {
             depth += 1;
         }
         if depth <= 0 {
-            return if self.style.quiesce { self.quiesce(pos, alpha, beta, ply) } else { self.evaluate(pos) };
+            return if self.style.quiesce {
+                self.quiesce(pos, alpha, beta, ply)
+            } else {
+                self.evaluate(pos)
+            };
         }
 
         let pv_node = beta - alpha > 1;
@@ -290,7 +351,13 @@ impl Searcher {
             }
         }
 
-        if null_ok && !pv_node && !in_check && depth >= 3 && pos.has_attackers(pos.turn) && self.evaluate(pos) >= beta {
+        if null_ok
+            && !pv_node
+            && !in_check
+            && depth >= 3
+            && pos.has_attackers(pos.turn)
+            && self.evaluate(pos) >= beta
+        {
             let reduction = if depth >= 6 { 3 } else { 2 };
             pos.make_null();
             let s = -self.search(pos, depth - 1 - reduction, -beta, -beta + 1, ply + 1, false);
@@ -335,7 +402,11 @@ impl Searcher {
             if legal == 1 {
                 s = -self.search(pos, depth - 1, -beta, -alpha, ply + 1, true);
             } else {
-                let quiet = !in_check && !is_capture && !gives_check && m != self.killers[ply][0] && m != self.killers[ply][1];
+                let quiet = !in_check
+                    && !is_capture
+                    && !gives_check
+                    && m != self.killers[ply][0]
+                    && m != self.killers[ply][1];
                 let reduction = if depth >= 3 && legal > 3 && quiet {
                     if legal > 8 && !pv_node {
                         2
@@ -345,7 +416,14 @@ impl Searcher {
                 } else {
                     0
                 };
-                s = -self.search(pos, depth - 1 - reduction, -alpha - 1, -alpha, ply + 1, true);
+                s = -self.search(
+                    pos,
+                    depth - 1 - reduction,
+                    -alpha - 1,
+                    -alpha,
+                    ply + 1,
+                    true,
+                );
                 if s > alpha && reduction > 0 {
                     s = -self.search(pos, depth - 1, -alpha - 1, -alpha, ply + 1, true);
                 }
@@ -490,14 +568,20 @@ mod tests {
         let mut sq = START;
         sq[1] = 0;
         let pos = Position::from_board(sq, RED);
-        let knight_lover = Style { favorite: KNIGHT, ..Style::default() };
+        let knight_lover = Style {
+            favorite: KNIGHT,
+            ..Style::default()
+        };
         assert_eq!(flavor_terms(&pos, &knight_lover), FAVOR_BONUS);
         assert_eq!(flavor_terms(&pos, &Style::default()), 0);
     }
 
     #[test]
     fn simplifier_likes_trades_when_ahead_and_hates_them_when_behind() {
-        let simplifier = Style { trade: 2, ..Style::default() };
+        let simplifier = Style {
+            trade: 2,
+            ..Style::default()
+        };
         let mut full = START;
         full[0] = 0;
         let ahead_full = Position::from_board(full, RED);
@@ -522,7 +606,8 @@ mod tests {
         sq[36] = -ROOK;
         let mut pos = Position::from_board(sq, RED);
         let mut searcher = Searcher::new(16);
-        let (ranked, depth) = searcher.rank_root(&mut pos, Style::default(), Duration::from_millis(200), 6);
+        let (ranked, depth) =
+            searcher.rank_root(&mut pos, Style::default(), Duration::from_millis(200), 6);
         assert!(depth >= 1);
         assert_eq!(ranked[0].0, mv(81, 36));
         assert_eq!(ranked.len(), pos.legal_moves().len());
@@ -549,7 +634,10 @@ mod tests {
         let mut pos = Position::start();
         let mut searcher = Searcher::new(20);
         let result = searcher.think(&mut pos, hero.style(), hero.think_time(), 64);
-        println!("depth {} nodes {} score {} move {:?}", result.depth, result.nodes, result.score, result.mv);
+        println!(
+            "depth {} nodes {} score {} move {:?}",
+            result.depth, result.nodes, result.score, result.mv
+        );
     }
 
     #[test]

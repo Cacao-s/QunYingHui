@@ -10,12 +10,24 @@ pub fn chinese(pos: &Position, m: Move) -> String {
     let p = pos.sq[f];
     let side = if p > 0 { RED } else { BLACK };
     let kind = p.unsigned_abs() as usize;
-    let name = if side == RED { RED_NAMES[kind] } else { BLACK_NAMES[kind] };
-    let digit = |n: i32| if side == RED { RED_DIGITS[n as usize] } else { BLACK_DIGITS[n as usize] };
+    let name = if side == RED {
+        RED_NAMES[kind]
+    } else {
+        BLACK_NAMES[kind]
+    };
+    let digit = |n: i32| {
+        if side == RED {
+            RED_DIGITS[n as usize]
+        } else {
+            BLACK_DIGITS[n as usize]
+        }
+    };
     let file = |c: i32| if side == RED { 9 - c } else { c + 1 };
     let (fr, fc, tr, tc) = (row(f), col(f), row(t), col(t));
 
-    let mut same: Vec<i32> = (0..10).filter(|&r| pos.sq[(r * 9 + fc) as usize] == p).collect();
+    let mut same: Vec<i32> = (0..10)
+        .filter(|&r| pos.sq[(r * 9 + fc) as usize] == p)
+        .collect();
     let head = if same.len() > 1 {
         same.sort_by_key(|&r| if side == RED { r } else { -r });
         let rank = same.iter().position(|&r| r == fr).unwrap_or(0);

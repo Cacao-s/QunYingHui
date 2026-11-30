@@ -62,7 +62,9 @@ fn migrate(conn: &Connection) -> Result<()> {
             |r| r.get(0),
         )?;
         if !has_undo {
-            conn.execute_batch("ALTER TABLE games ADD COLUMN undo_count INTEGER NOT NULL DEFAULT 0;")?;
+            conn.execute_batch(
+                "ALTER TABLE games ADD COLUMN undo_count INTEGER NOT NULL DEFAULT 0;",
+            )?;
         }
         conn.pragma_update(None, "user_version", 1)?;
     }
@@ -105,7 +107,9 @@ fn migrate(conn: &Connection) -> Result<()> {
         conn.pragma_update(None, "user_version", 7)?;
     }
     if version < 8 {
-        conn.execute_batch("ALTER TABLE custom_opponents ADD COLUMN lines TEXT NOT NULL DEFAULT '';")?;
+        conn.execute_batch(
+            "ALTER TABLE custom_opponents ADD COLUMN lines TEXT NOT NULL DEFAULT '';",
+        )?;
         conn.pragma_update(None, "user_version", 8)?;
     }
     if version < 9 {
@@ -129,9 +133,15 @@ mod tests {
         )
         .unwrap();
         prepare(&conn).unwrap();
-        let (undo, mood): (i64, i64) = conn.query_row("SELECT undo_count, mood FROM games", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let (undo, mood): (i64, i64) = conn
+            .query_row("SELECT undo_count, mood FROM games", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
         assert_eq!((undo, mood), (0, 0));
-        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
         assert_eq!(version, 9);
         prepare(&conn).unwrap();
     }

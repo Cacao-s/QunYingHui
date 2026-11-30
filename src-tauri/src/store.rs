@@ -20,11 +20,17 @@ fn now() -> String {
 }
 
 pub fn encode_moves(moves: &[u16]) -> String {
-    moves.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(" ")
+    moves
+        .iter()
+        .map(|m| m.to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn decode_moves(raw: &str) -> Vec<u16> {
-    raw.split_whitespace().filter_map(|m| m.parse().ok()).collect()
+    raw.split_whitespace()
+        .filter_map(|m| m.parse().ok())
+        .collect()
 }
 
 const USER_SELECT: &str = "SELECT u.id, u.name, u.password_hash IS NOT NULL,
@@ -43,7 +49,9 @@ fn map_user(row: &rusqlite::Row) -> rusqlite::Result<UserView> {
 }
 
 pub fn list_users(conn: &Connection) -> Res<Vec<UserView>> {
-    let sql = format!("{USER_SELECT} GROUP BY u.id ORDER BY u.last_login_at IS NULL, u.last_login_at DESC, u.id");
+    let sql = format!(
+        "{USER_SELECT} GROUP BY u.id ORDER BY u.last_login_at IS NULL, u.last_login_at DESC, u.id"
+    );
     let mut stmt = conn.prepare(&sql).map_err(err)?;
     let rows = stmt.query_map([], map_user).map_err(err)?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
@@ -63,7 +71,11 @@ pub fn create_user(conn: &Connection, name: &str, password: Option<&str>) -> Res
         return Err("名號最多 20 個字".into());
     }
     let taken: bool = conn
-        .query_row("SELECT EXISTS(SELECT 1 FROM users WHERE name = ?1)", [name], |r| r.get(0))
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE name = ?1)",
+            [name],
+            |r| r.get(0),
+        )
         .map_err(err)?;
     if taken {
         return Err("這個名號已經有人用了".into());
@@ -82,12 +94,17 @@ pub fn create_user(conn: &Connection, name: &str, password: Option<&str>) -> Res
 
 fn hash_password(password: &str) -> Res<String> {
     let salt = SaltString::generate(&mut OsRng);
-    Argon2::default().hash_password(password.as_bytes(), &salt).map(|h| h.to_string()).map_err(err)
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(err)
 }
 
 pub fn verify_password(conn: &Connection, id: i64, password: Option<&str>) -> Res<bool> {
     let stored: Option<Option<String>> = conn
-        .query_row("SELECT password_hash FROM users WHERE id = ?1", [id], |r| r.get(0))
+        .query_row("SELECT password_hash FROM users WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
         .optional()
         .map_err(err)?;
     let Some(stored) = stored else {
@@ -100,7 +117,9 @@ pub fn verify_password(conn: &Connection, id: i64, password: Option<&str>) -> Re
         return Ok(false);
     };
     let parsed = PasswordHash::new(&stored).map_err(err)?;
-    Ok(Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+    Ok(Argon2::default()
+        .verify_password(password.as_bytes(), &parsed)
+        .is_ok())
 }
 
 pub fn set_current_user(conn: &Connection, id: i64) -> Res<()> {
@@ -109,18 +128,27 @@ pub fn set_current_user(conn: &Connection, id: i64) -> Res<()> {
         params![LAST_USER_KEY, id.to_string()],
     )
     .map_err(err)?;
-    conn.execute("UPDATE users SET last_login_at = ?1 WHERE id = ?2", params![now(), id]).map_err(err)?;
+    conn.execute(
+        "UPDATE users SET last_login_at = ?1 WHERE id = ?2",
+        params![now(), id],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
 pub fn clear_current_user(conn: &Connection) -> Res<()> {
-    conn.execute("DELETE FROM app_settings WHERE key = ?1", [LAST_USER_KEY]).map_err(err)?;
+    conn.execute("DELETE FROM app_settings WHERE key = ?1", [LAST_USER_KEY])
+        .map_err(err)?;
     Ok(())
 }
 
 pub fn current_user(conn: &Connection) -> Res<Option<UserView>> {
     let raw: Option<String> = conn
-        .query_row("SELECT value FROM app_settings WHERE key = ?1", [LAST_USER_KEY], |r| r.get(0))
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            [LAST_USER_KEY],
+            |r| r.get(0),
+        )
         .optional()
         .map_err(err)?;
     match raw.and_then(|v| v.parse::<i64>().ok()) {
@@ -145,35 +173,56 @@ fn map_game(r: &rusqlite::Row) -> rusqlite::Result<GameRow> {
     })
 }
 
-pub fn ongoing_game(conn: &Connection, user_id: i64, opponent_id: &str, seat: Option<&str>) -> Res<Option<GameRow>> {
+pub fn ongoing_game(
+    conn: &Connection,
+    user_id: i64,
+    opponent_id: &str,
+    seat: Option<&str>,
+) -> Res<Option<GameRow>> {
     let sql = format!(
         "{GAME_SELECT} WHERE user_id = ?1 AND opponent_id = ?2 AND seat IS ?3 AND ranked = 1 AND result IS NULL ORDER BY id DESC LIMIT 1"
     );
-    conn.query_row(&sql, params![user_id, opponent_id, seat], map_game).optional().map_err(err)
+    conn.query_row(&sql, params![user_id, opponent_id, seat], map_game)
+        .optional()
+        .map_err(err)
 }
 
 pub fn ongoing_by_id(conn: &Connection, user_id: i64, id: i64) -> Res<Option<GameRow>> {
     let sql = format!("{GAME_SELECT} WHERE user_id = ?1 AND id = ?2 AND result IS NULL");
-    conn.query_row(&sql, params![user_id, id], map_game).optional().map_err(err)
+    conn.query_row(&sql, params![user_id, id], map_game)
+        .optional()
+        .map_err(err)
 }
 
 pub fn ongoing_opponents(conn: &Connection, user_id: i64, seat: Option<&str>) -> Res<Vec<String>> {
     let mut stmt = conn
         .prepare("SELECT DISTINCT opponent_id FROM games WHERE user_id = ?1 AND seat IS ?2 AND ranked = 1 AND result IS NULL AND moves <> ''")
         .map_err(err)?;
-    let rows = stmt.query_map(params![user_id, seat], |r| r.get(0)).map_err(err)?;
+    let rows = stmt
+        .query_map(params![user_id, seat], |r| r.get(0))
+        .map_err(err)?;
     rows.collect::<rusqlite::Result<Vec<String>>>().map_err(err)
 }
 
-pub fn finished_game(conn: &Connection, user_id: i64, id: i64) -> Res<Option<(GameRow, String, String, String)>> {
+pub fn finished_game(
+    conn: &Connection,
+    user_id: i64,
+    id: i64,
+) -> Res<Option<(GameRow, String, String, String)>> {
     let sql = "SELECT id, opponent_id, player_color, moves, undo_count, mood, seat, handicap, ranked, result, COALESCE(reason, ''), COALESCE(ended_at, '')
                FROM games WHERE user_id = ?1 AND id = ?2 AND result IS NOT NULL";
-    conn.query_row(sql, params![user_id, id], |r| Ok((map_game(r)?, r.get(9)?, r.get(10)?, r.get(11)?)))
-        .optional()
-        .map_err(err)
+    conn.query_row(sql, params![user_id, id], |r| {
+        Ok((map_game(r)?, r.get(9)?, r.get(10)?, r.get(11)?))
+    })
+    .optional()
+    .map_err(err)
 }
 
-pub fn latest_ongoing_opponent(conn: &Connection, user_id: i64, seat: Option<&str>) -> Res<Option<String>> {
+pub fn latest_ongoing_opponent(
+    conn: &Connection,
+    user_id: i64,
+    seat: Option<&str>,
+) -> Res<Option<String>> {
     conn.query_row(
         "SELECT opponent_id FROM games WHERE user_id = ?1 AND seat IS ?2 AND ranked = 1 AND result IS NULL ORDER BY id DESC LIMIT 1",
         params![user_id, seat],
@@ -184,38 +233,62 @@ pub fn latest_ongoing_opponent(conn: &Connection, user_id: i64, seat: Option<&st
 }
 
 pub fn current_opponent(conn: &Connection, user_id: i64) -> Res<Option<String>> {
-    conn.query_row("SELECT current_opponent FROM users WHERE id = ?1", [user_id], |r| r.get(0))
-        .optional()
-        .map(Option::flatten)
-        .map_err(err)
+    conn.query_row(
+        "SELECT current_opponent FROM users WHERE id = ?1",
+        [user_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+    .map_err(err)
 }
 
 pub fn set_current_opponent(conn: &Connection, user_id: i64, opponent_id: Option<&str>) -> Res<()> {
-    conn.execute("UPDATE users SET current_opponent = ?1 WHERE id = ?2", params![opponent_id, user_id]).map_err(err)?;
+    conn.execute(
+        "UPDATE users SET current_opponent = ?1 WHERE id = ?2",
+        params![opponent_id, user_id],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
 pub fn current_game(conn: &Connection, user_id: i64) -> Res<Option<i64>> {
-    conn.query_row("SELECT current_game FROM users WHERE id = ?1", [user_id], |r| r.get(0))
-        .optional()
-        .map(Option::flatten)
-        .map_err(err)
+    conn.query_row(
+        "SELECT current_game FROM users WHERE id = ?1",
+        [user_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+    .map_err(err)
 }
 
 pub fn set_current_game(conn: &Connection, user_id: i64, game_id: Option<i64>) -> Res<()> {
-    conn.execute("UPDATE users SET current_game = ?1 WHERE id = ?2", params![game_id, user_id]).map_err(err)?;
+    conn.execute(
+        "UPDATE users SET current_game = ?1 WHERE id = ?2",
+        params![game_id, user_id],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
 pub fn current_seat(conn: &Connection, user_id: i64) -> Res<Option<String>> {
-    conn.query_row("SELECT current_seat FROM users WHERE id = ?1", [user_id], |r| r.get(0))
-        .optional()
-        .map(Option::flatten)
-        .map_err(err)
+    conn.query_row(
+        "SELECT current_seat FROM users WHERE id = ?1",
+        [user_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+    .map_err(err)
 }
 
 pub fn set_current_seat(conn: &Connection, user_id: i64, seat: Option<&str>) -> Res<()> {
-    conn.execute("UPDATE users SET current_seat = ?1 WHERE id = ?2", params![seat, user_id]).map_err(err)?;
+    conn.execute(
+        "UPDATE users SET current_seat = ?1 WHERE id = ?2",
+        params![seat, user_id],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
@@ -229,20 +302,29 @@ pub fn delete_unfinished(conn: &Connection, user_id: i64, opponent_id: &str) -> 
 }
 
 pub fn encode_squares(squares: &[usize]) -> String {
-    squares.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(" ")
+    squares
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn decode_squares(raw: &str) -> Vec<usize> {
-    raw.split_whitespace().filter_map(|s| s.parse().ok()).collect()
+    raw.split_whitespace()
+        .filter_map(|s| s.parse().ok())
+        .collect()
 }
 
 pub fn add_rating_reset(conn: &Connection) -> Res<()> {
-    conn.execute("INSERT INTO rating_resets (at) VALUES (?1)", [now()]).map_err(err)?;
+    conn.execute("INSERT INTO rating_resets (at) VALUES (?1)", [now()])
+        .map_err(err)?;
     Ok(())
 }
 
 pub fn rating_resets(conn: &Connection) -> Res<Vec<String>> {
-    let mut stmt = conn.prepare("SELECT at FROM rating_resets ORDER BY at, id").map_err(err)?;
+    let mut stmt = conn
+        .prepare("SELECT at FROM rating_resets ORDER BY at, id")
+        .map_err(err)?;
     let rows = stmt.query_map([], |r| r.get(0)).map_err(err)?;
     rows.collect::<rusqlite::Result<Vec<String>>>().map_err(err)
 }
@@ -278,16 +360,27 @@ pub fn user_games(conn: &Connection, user_id: i64) -> Res<Vec<GameListItem>> {
 }
 
 pub fn set_unranked(conn: &Connection, id: i64) -> Res<()> {
-    conn.execute("UPDATE games SET ranked = 0 WHERE id = ?1", [id]).map_err(err)?;
+    conn.execute("UPDATE games SET ranked = 0 WHERE id = ?1", [id])
+        .map_err(err)?;
     Ok(())
 }
 
 pub fn set_handicap(conn: &Connection, id: i64, squares: &[usize]) -> Res<()> {
-    conn.execute("UPDATE games SET handicap = ?1 WHERE id = ?2", params![encode_squares(squares), id]).map_err(err)?;
+    conn.execute(
+        "UPDATE games SET handicap = ?1 WHERE id = ?2",
+        params![encode_squares(squares), id],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
-pub fn create_game(conn: &Connection, user_id: i64, opponent_id: &str, player_color: i8, seat: Option<&str>) -> Res<i64> {
+pub fn create_game(
+    conn: &Connection,
+    user_id: i64,
+    opponent_id: &str,
+    player_color: i8,
+    seat: Option<&str>,
+) -> Res<i64> {
     conn.execute(
         "INSERT INTO games (user_id, opponent_id, player_color, seat, started_at) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![user_id, opponent_id, player_color, seat, now()],
@@ -297,17 +390,26 @@ pub fn create_game(conn: &Connection, user_id: i64, opponent_id: &str, player_co
 }
 
 pub fn delete_game(conn: &Connection, id: i64) -> Res<()> {
-    conn.execute("DELETE FROM games WHERE id = ?1", [id]).map_err(err)?;
+    conn.execute("DELETE FROM games WHERE id = ?1", [id])
+        .map_err(err)?;
     Ok(())
 }
 
 pub fn save_moves(conn: &Connection, id: i64, moves: &[u16]) -> Res<()> {
-    conn.execute("UPDATE games SET moves = ?1 WHERE id = ?2", params![encode_moves(moves), id]).map_err(err)?;
+    conn.execute(
+        "UPDATE games SET moves = ?1 WHERE id = ?2",
+        params![encode_moves(moves), id],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
 pub fn set_mood(conn: &Connection, id: i64, mood: i64) -> Res<()> {
-    conn.execute("UPDATE games SET mood = ?1 WHERE id = ?2", params![mood, id]).map_err(err)?;
+    conn.execute(
+        "UPDATE games SET mood = ?1 WHERE id = ?2",
+        params![mood, id],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
@@ -408,9 +510,18 @@ fn encode_lines(lines: &[Option<String>]) -> Res<String> {
     }
     let cleaned: Vec<Option<String>> = lines
         .iter()
-        .map(|l| l.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string))
+        .map(|l| {
+            l.as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+        })
         .collect();
-    if cleaned.iter().flatten().any(|t| t.chars().count() > persona::LINE_MAX_CHARS) {
+    if cleaned
+        .iter()
+        .flatten()
+        .any(|t| t.chars().count() > persona::LINE_MAX_CHARS)
+    {
         return Err(format!("每句台詞最多 {} 個字", persona::LINE_MAX_CHARS));
     }
     serde_json::to_string(&cleaned).map_err(err)
@@ -425,7 +536,12 @@ pub fn create_custom(conn: &Connection, user_id: i64, spec: &CustomSpec) -> Res<
         return Err("對手名號最多 12 個字".into());
     }
     let in_range = |v: u8| (1..=5).contains(&v);
-    if !in_range(spec.calc) || !in_range(spec.attack) || !in_range(spec.defense) || spec.blunder > 4 || !(-2..=2).contains(&spec.draw) {
+    if !in_range(spec.calc)
+        || !in_range(spec.attack)
+        || !in_range(spec.defense)
+        || spec.blunder > 4
+        || !(-2..=2).contains(&spec.draw)
+    {
         return Err("指標超出範圍".into());
     }
     conn.execute(
@@ -439,7 +555,10 @@ pub fn create_custom(conn: &Connection, user_id: i64, spec: &CustomSpec) -> Res<
 
 pub fn delete_custom(conn: &Connection, user_id: i64, id: i64) -> Res<()> {
     let removed = conn
-        .execute("DELETE FROM custom_opponents WHERE id = ?1 AND user_id = ?2", params![id, user_id])
+        .execute(
+            "DELETE FROM custom_opponents WHERE id = ?1 AND user_id = ?2",
+            params![id, user_id],
+        )
         .map_err(err)?;
     if removed == 0 {
         return Err("找不到這位自創對手".into());
@@ -456,7 +575,13 @@ pub fn undo_moves(conn: &Connection, id: i64, moves: &[u16]) -> Res<()> {
     Ok(())
 }
 
-pub fn finish_game(conn: &Connection, id: i64, moves: &[u16], result: &str, reason: &str) -> Res<()> {
+pub fn finish_game(
+    conn: &Connection,
+    id: i64,
+    moves: &[u16],
+    result: &str,
+    reason: &str,
+) -> Res<()> {
     conn.execute(
         "UPDATE games SET moves = ?1, result = ?2, reason = ?3, ended_at = ?4 WHERE id = ?5",
         params![encode_moves(moves), result, reason, now(), id],
@@ -474,7 +599,12 @@ pub fn tallies(conn: &Connection, user_id: i64) -> Res<Vec<Tally>> {
         .map_err(err)?;
     let rows = stmt
         .query_map([user_id], |r| {
-            Ok(Tally { opponent_id: r.get(0)?, wins: r.get(1)?, losses: r.get(2)?, draws: r.get(3)? })
+            Ok(Tally {
+                opponent_id: r.get(0)?,
+                wins: r.get(1)?,
+                losses: r.get(2)?,
+                draws: r.get(3)?,
+            })
         })
         .map_err(err)?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
@@ -527,12 +657,26 @@ mod tests {
         assert!(verify_password(&conn, id, Some("secret")).unwrap());
         assert!(!verify_password(&conn, id, Some("wrong")).unwrap());
         assert!(!verify_password(&conn, id, None).unwrap());
-        let stored: String = conn.query_row("SELECT password_hash FROM users WHERE id = ?1", [id], |r| r.get(0)).unwrap();
+        let stored: String = conn
+            .query_row("SELECT password_hash FROM users WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
         assert!(!stored.contains("secret"));
     }
 
     fn spec(name: &str) -> CustomSpec {
-        CustomSpec { id: 0, name: name.into(), calc: 3, blunder: 1, attack: 4, defense: 2, draw: 0, resign: true, lines: Vec::new() }
+        CustomSpec {
+            id: 0,
+            name: name.into(),
+            calc: 3,
+            blunder: 1,
+            attack: 4,
+            defense: 2,
+            draw: 0,
+            resign: true,
+            lines: Vec::new(),
+        }
     }
 
     #[test]
@@ -555,14 +699,30 @@ mod tests {
         let mut lines = vec![None; 7];
         lines[5] = Some("  輸得心服口服  ".to_string());
         lines[0] = Some("".to_string());
-        create_custom(&conn, a, &CustomSpec { lines, ..spec("小喬") }).unwrap();
+        create_custom(
+            &conn,
+            a,
+            &CustomSpec {
+                lines,
+                ..spec("小喬")
+            },
+        )
+        .unwrap();
         create_custom(&conn, a, &spec("大喬")).unwrap();
         let list = list_custom(&conn, a).unwrap();
         assert_eq!(list[0].lines[5].as_deref(), Some("輸得心服口服"));
         assert_eq!(list[0].lines[0], None);
         assert!(list[1].lines.iter().all(Option::is_none));
         let long = vec![Some("字".repeat(41))];
-        assert!(create_custom(&conn, a, &CustomSpec { lines: long, ..spec("周泰") }).is_err());
+        assert!(create_custom(
+            &conn,
+            a,
+            &CustomSpec {
+                lines: long,
+                ..spec("周泰")
+            }
+        )
+        .is_err());
     }
 
     #[test]
@@ -580,9 +740,14 @@ mod tests {
         let list = user_games(&conn, a).unwrap();
         assert_eq!(list.len(), 3);
         assert!(list[..2].iter().all(|g| g.result.is_none()));
-        assert!(list.iter().any(|g| g.id == seated && g.seat.as_deref() == Some("sima-yi")));
+        assert!(list
+            .iter()
+            .any(|g| g.id == seated && g.seat.as_deref() == Some("sima-yi")));
         let finished = list.iter().find(|g| g.id == done).unwrap();
-        assert_eq!((finished.result.as_deref(), finished.plies), (Some("win"), 3));
+        assert_eq!(
+            (finished.result.as_deref(), finished.plies),
+            (Some("win"), 3)
+        );
         assert!(list.iter().any(|g| g.id == mine && g.plies == 1));
     }
 
@@ -591,9 +756,33 @@ mod tests {
         let conn = db::open_in_memory().unwrap();
         let a = create_user(&conn, "甲", None).unwrap();
         assert!(create_custom(&conn, a, &spec("")).is_err());
-        assert!(create_custom(&conn, a, &CustomSpec { calc: 6, ..spec("x") }).is_err());
-        assert!(create_custom(&conn, a, &CustomSpec { blunder: 5, ..spec("x") }).is_err());
-        assert!(create_custom(&conn, a, &CustomSpec { draw: 3, ..spec("x") }).is_err());
+        assert!(create_custom(
+            &conn,
+            a,
+            &CustomSpec {
+                calc: 6,
+                ..spec("x")
+            }
+        )
+        .is_err());
+        assert!(create_custom(
+            &conn,
+            a,
+            &CustomSpec {
+                blunder: 5,
+                ..spec("x")
+            }
+        )
+        .is_err());
+        assert!(create_custom(
+            &conn,
+            a,
+            &CustomSpec {
+                draw: 3,
+                ..spec("x")
+            }
+        )
+        .is_err());
     }
 
     #[test]
@@ -651,8 +840,20 @@ mod tests {
         let vs_liu = create_game(&conn, user, "liu-shan", -1, None).unwrap();
         save_moves(&conn, vs_liu, &[3]).unwrap();
 
-        assert_eq!(ongoing_game(&conn, user, "cao-cao", None).unwrap().unwrap().id, vs_cao);
-        assert_eq!(ongoing_game(&conn, user, "liu-shan", None).unwrap().unwrap().id, vs_liu);
+        assert_eq!(
+            ongoing_game(&conn, user, "cao-cao", None)
+                .unwrap()
+                .unwrap()
+                .id,
+            vs_cao
+        );
+        assert_eq!(
+            ongoing_game(&conn, user, "liu-shan", None)
+                .unwrap()
+                .unwrap()
+                .id,
+            vs_liu
+        );
         let mut list = ongoing_opponents(&conn, user, None).unwrap();
         list.sort();
         assert_eq!(list, vec!["cao-cao".to_string(), "liu-shan".to_string()]);
@@ -660,11 +861,18 @@ mod tests {
 
         assert_eq!(current_opponent(&conn, user).unwrap(), None);
         set_current_opponent(&conn, user, Some("liu-shan")).unwrap();
-        assert_eq!(current_opponent(&conn, user).unwrap().as_deref(), Some("liu-shan"));
+        assert_eq!(
+            current_opponent(&conn, user).unwrap().as_deref(),
+            Some("liu-shan")
+        );
 
         delete_unfinished(&conn, user, "liu-shan").unwrap();
-        assert!(ongoing_game(&conn, user, "liu-shan", None).unwrap().is_none());
-        assert!(ongoing_game(&conn, user, "cao-cao", None).unwrap().is_some());
+        assert!(ongoing_game(&conn, user, "liu-shan", None)
+            .unwrap()
+            .is_none());
+        assert!(ongoing_game(&conn, user, "cao-cao", None)
+            .unwrap()
+            .is_some());
         assert!(ongoing_by_id(&conn, user, vs_cao).unwrap().is_some());
     }
 
@@ -677,8 +885,17 @@ mod tests {
         let branch = create_game(&conn, user, "liu-shan", 1, None).unwrap();
         set_unranked(&conn, branch).unwrap();
         save_moves(&conn, branch, &[2, 3]).unwrap();
-        assert_eq!(ongoing_game(&conn, user, "liu-shan", None).unwrap().unwrap().id, normal);
-        assert_eq!(ongoing_by_id(&conn, user, branch).unwrap().unwrap().moves, vec![2, 3]);
+        assert_eq!(
+            ongoing_game(&conn, user, "liu-shan", None)
+                .unwrap()
+                .unwrap()
+                .id,
+            normal
+        );
+        assert_eq!(
+            ongoing_by_id(&conn, user, branch).unwrap().unwrap().moves,
+            vec![2, 3]
+        );
         assert_eq!(current_game(&conn, user).unwrap(), None);
         set_current_game(&conn, user, Some(branch)).unwrap();
         assert_eq!(current_game(&conn, user).unwrap(), Some(branch));
@@ -692,10 +909,21 @@ mod tests {
         save_moves(&conn, mine, &[1]).unwrap();
         let seated = create_game(&conn, user, "cao-cao", 1, Some("cao-cao")).unwrap();
         save_moves(&conn, seated, &[2]).unwrap();
-        assert_eq!(ongoing_game(&conn, user, "cao-cao", None).unwrap().unwrap().id, mine);
-        let s = ongoing_game(&conn, user, "cao-cao", Some("cao-cao")).unwrap().unwrap();
+        assert_eq!(
+            ongoing_game(&conn, user, "cao-cao", None)
+                .unwrap()
+                .unwrap()
+                .id,
+            mine
+        );
+        let s = ongoing_game(&conn, user, "cao-cao", Some("cao-cao"))
+            .unwrap()
+            .unwrap();
         assert_eq!((s.id, s.seat.as_deref()), (seated, Some("cao-cao")));
-        assert_eq!(ongoing_opponents(&conn, user, Some("cao-cao")).unwrap(), vec!["cao-cao".to_string()]);
+        assert_eq!(
+            ongoing_opponents(&conn, user, Some("cao-cao")).unwrap(),
+            vec!["cao-cao".to_string()]
+        );
 
         finish_game(&conn, seated, &[2], "win", "將死").unwrap();
         assert!(tallies(&conn, user).unwrap().is_empty());
@@ -705,6 +933,9 @@ mod tests {
 
         assert_eq!(current_seat(&conn, user).unwrap(), None);
         set_current_seat(&conn, user, Some("sima-yi")).unwrap();
-        assert_eq!(current_seat(&conn, user).unwrap().as_deref(), Some("sima-yi"));
+        assert_eq!(
+            current_seat(&conn, user).unwrap().as_deref(),
+            Some("sima-yi")
+        );
     }
 }

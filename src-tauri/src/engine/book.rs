@@ -10,11 +10,31 @@ pub enum Flavor {
 }
 
 const LINES: &[(Flavor, &str, &str)] = &[
-    (Flavor::Attack, "中炮對屏風馬", "h2e2 h9g7 h0g2 b9c7 i0h0 i9h9 c3c4 g6g5 b0c2"),
-    (Flavor::Attack, "中炮對順炮", "h2e2 h7e7 h0g2 h9g7 i0h0 i9h9"),
-    (Flavor::Attack, "中炮對列炮", "h2e2 b7e7 h0g2 b9c7 i0h0 a9b9"),
-    (Flavor::Attack, "中炮對反宮馬", "h2e2 b9c7 h0g2 h7f7 i0h0 h9g7"),
-    (Flavor::Attack, "中炮對左三步虎", "h2e2 h9g7 h0g2 h7i7 i0h0 i9h9"),
+    (
+        Flavor::Attack,
+        "中炮對屏風馬",
+        "h2e2 h9g7 h0g2 b9c7 i0h0 i9h9 c3c4 g6g5 b0c2",
+    ),
+    (
+        Flavor::Attack,
+        "中炮對順炮",
+        "h2e2 h7e7 h0g2 h9g7 i0h0 i9h9",
+    ),
+    (
+        Flavor::Attack,
+        "中炮對列炮",
+        "h2e2 b7e7 h0g2 b9c7 i0h0 a9b9",
+    ),
+    (
+        Flavor::Attack,
+        "中炮對反宮馬",
+        "h2e2 b9c7 h0g2 h7f7 i0h0 h9g7",
+    ),
+    (
+        Flavor::Attack,
+        "中炮對左三步虎",
+        "h2e2 h9g7 h0g2 h7i7 i0h0 i9h9",
+    ),
     (Flavor::Solid, "飛相局", "c0e2 c6c5 b0c2 b9c7"),
     (Flavor::Solid, "仙人指路對卒底炮", "c3c4 b7c7 b0c2"),
     (Flavor::Solid, "仙人指路對兵局", "c3c4 c6c5"),
@@ -117,7 +137,9 @@ mod tests {
     fn attacker_prefers_central_cannon() {
         let pos = Position::start();
         let central = parse_iccs("h2e2").unwrap();
-        let hits = (0..1000).filter(|&roll| pick(&pos, 5, 1, roll) == Some(central)).count();
+        let hits = (0..1000)
+            .filter(|&roll| pick(&pos, 5, 1, roll) == Some(central))
+            .count();
         assert!(hits > 600, "central cannon picked {hits}/1000");
     }
 
