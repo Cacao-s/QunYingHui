@@ -49,5 +49,70 @@ pub fn open_in_memory() -> Result<Connection> {
 
 fn prepare(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
-    conn.execute_batch(SCHEMA_SQL)
+    conn.execute_batch(SCHEMA_SQL)?;
+    migrate(conn)
+}
+
+fn migrate(conn: &Connection) -> Result<()> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version < 1 {
+        let has_undo: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('games') WHERE name = 'undo_count')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_undo {
+            conn.execute_batch("ALTER TABLE games ADD COLUMN undo_count INTEGER NOT NULL DEFAULT 0;")?;
+        }
+        conn.pragma_update(None, "user_version", 1)?;
+    }
+    if version < 2 {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS custom_opponents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                calc INTEGER NOT NULL,
+                blunder INTEGER NOT NULL,
+                attack INTEGER NOT NULL,
+                defense INTEGER NOT NULL,
+                draw INTEGER NOT NULL,
+                resign INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            ALTER TABLE games ADD COLUMN mood INTEGER NOT NULL DEFAULT 0;",
+        )?;
+        conn.pragma_update(None, "user_version", 2)?;
+    }
+    if version < 3 {
+        conn.execute_batch("ALTER TABLE users ADD COLUMN current_opponent TEXT;")?;
+        conn.pragma_update(None, "user_version", 3)?;
+    }
+    if version < 4 {
+        conn.execute_batch("ALTER TABLE users ADD COLUMN current_seat TEXT; ALTER TABLE games ADD COLUMN seat TEXT;")?;
+        conn.pragma_update(None, "user_version", 4)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_database_gains_undo_count() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE games (id INTEGER PRIMARY KEY, user_id INTEGER, opponent_id TEXT, player_color INTEGER,
+             moves TEXT NOT NULL DEFAULT '', result TEXT, reason TEXT, started_at TEXT, ended_at TEXT);
+             INSERT INTO games (user_id, opponent_id, player_color, started_at) VALUES (1, 'cao-cao', 1, 'x');",
+        )
+        .unwrap();
+        prepare(&conn).unwrap();
+        let (undo, mood): (i64, i64) = conn.query_row("SELECT undo_count, mood FROM games", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((undo, mood), (0, 0));
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(version, 4);
+        prepare(&conn).unwrap();
+    }
 }

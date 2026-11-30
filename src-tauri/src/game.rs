@@ -24,8 +24,18 @@ pub fn ending(pos: &mut Position) -> Option<Ending> {
         let reason = if pos.in_check() { "將死" } else { "困斃" };
         return Some(Ending { winner: -pos.turn, reason });
     }
-    if pos.repetition_count() >= 3 {
-        return Some(Ending { winner: 0, reason: "同一局面重複三次" });
+    if let Some(since) = pos.repeated_since(2) {
+        return Some(match pos.repetition_verdict(since) {
+            RepVerdict::Draw => Ending { winner: 0, reason: "同一局面重複三次" },
+            RepVerdict::Loses { side, kind } => Ending {
+                winner: -side,
+                reason: match kind {
+                    Violation::Check => "長將判負",
+                    Violation::Chase => "長捉判負",
+                    Violation::Mixed => "一將一捉判負",
+                },
+            },
+        });
     }
     if pos.plies_since_capture() >= 120 {
         return Some(Ending { winner: 0, reason: "六十回合未吃子" });
@@ -46,6 +56,11 @@ pub fn result_for(player_color: i8, winner: i8) -> &'static str {
 pub fn player_moves(row: &GameRow) -> usize {
     let first = if row.player_color == RED { 0 } else { 1 };
     (row.moves.len() + 1 - first) / 2
+}
+
+pub fn can_undo(row: &GameRow) -> bool {
+    let players_turn = (row.moves.len() % 2 == 0) == (row.player_color == RED);
+    players_turn && player_moves(row) > 0
 }
 
 pub fn view(row: &GameRow, finished: Option<(&str, &str)>, ai: Option<AiInfo>) -> Res<GameView> {
@@ -74,7 +89,11 @@ pub fn view(row: &GameRow, finished: Option<(&str, &str)>, ai: Option<AiInfo>) -
         result: finished.map(|(r, _)| r.to_string()),
         reason: finished.map(|(_, r)| r.to_string()),
         ai_turn: finished.is_none() && pos.turn != row.player_color,
+        seat: row.seat.clone(),
+        can_undo: finished.is_none() && can_undo(row),
+        undo_count: row.undo_count,
         ai,
+        line: None,
     })
 }
 
@@ -84,11 +103,22 @@ mod tests {
 
     #[test]
     fn counts_moves_made_by_player() {
-        let row = |color, n| GameRow { id: 1, opponent_id: "x".into(), player_color: color, moves: vec![0; n] };
+        let row = |color, n| GameRow { id: 1, opponent_id: "x".into(), player_color: color, moves: vec![0; n], undo_count: 0, mood: 0, seat: None };
         assert_eq!(player_moves(&row(RED, 0)), 0);
         assert_eq!(player_moves(&row(RED, 1)), 1);
         assert_eq!(player_moves(&row(BLACK, 1)), 0);
         assert_eq!(player_moves(&row(BLACK, 2)), 1);
+    }
+
+    #[test]
+    fn undo_only_on_players_turn_after_a_player_move() {
+        let row = |color, n| GameRow { id: 1, opponent_id: "x".into(), player_color: color, moves: vec![0; n], undo_count: 0, mood: 0, seat: None };
+        assert!(!can_undo(&row(RED, 0)));
+        assert!(!can_undo(&row(RED, 1)));
+        assert!(can_undo(&row(RED, 2)));
+        assert!(!can_undo(&row(BLACK, 1)));
+        assert!(!can_undo(&row(BLACK, 2)));
+        assert!(can_undo(&row(BLACK, 3)));
     }
 
     #[test]

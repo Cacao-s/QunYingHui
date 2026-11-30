@@ -14,9 +14,17 @@ const API = {
   login: (userId, password) => invoke('login', { userId, password: password || null }),
   logout: () => invoke('logout'),
   session: () => invoke('session'),
+  selectOpponent: (opponentId) => invoke('select_opponent', { opponentId }),
+  selectSeat: (seat) => invoke('select_seat', { seat }),
+  seatMove: () => invoke('seat_move'),
+  gameReplay: (gameId) => invoke('game_replay', { gameId }),
+  branchFrom: (gameId, ply) => invoke('branch_from', { gameId, ply }),
+  createOpponent: (spec) => invoke('create_opponent', spec),
+  deleteOpponent: (opponentId) => invoke('delete_opponent', { opponentId }),
   startGame: (opponentId, color) => invoke('start_game', { opponentId, color }),
   playMove: (from, to) => invoke('play_move', { from, to }),
   aiMove: () => invoke('ai_move'),
+  undoMove: () => invoke('undo_move'),
   resign: () => invoke('resign'),
 };
 

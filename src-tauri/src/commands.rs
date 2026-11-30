@@ -1,14 +1,20 @@
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 use tauri::State;
 
-use crate::engine::board::mv;
+use crate::ai;
+use crate::engine::board::{from_sq, mv, to_sq, Position, CANNON, KNIGHT, ROOK};
+use crate::engine::notation;
 use crate::engine::search::Searcher;
 use crate::game;
-use crate::models::{AiInfo, Bootstrap, GameRow, GameView, Session, UserView};
-use crate::persona::{self, PERSONAS};
+use crate::models::{AiInfo, Bootstrap, GameRow, GameView, MoveView, ReplayView, Session, UserView};
+use crate::persona::{self, CustomSpec, Event, Persona};
+use crate::ranking::{self, ChronicleEntry};
 use crate::store::{self, Res};
+
+const LOSING_AT: i32 = 300;
 
 pub struct AppState {
     pub conn: Mutex<Connection>,
@@ -23,8 +29,91 @@ fn require_user(conn: &Connection) -> Res<UserView> {
     store::current_user(conn)?.ok_or_else(|| "請先選擇棋手".to_string())
 }
 
+fn current_seat(conn: &Connection, user_id: i64) -> Res<Option<String>> {
+    Ok(store::current_seat(conn, user_id)?.filter(|id| opponent(conn, user_id, id).is_ok()))
+}
+
+fn current_opponent(conn: &Connection, user_id: i64, seat: Option<&str>) -> Res<String> {
+    if let Some(id) = store::current_opponent(conn, user_id)? {
+        if opponent(conn, user_id, &id).is_ok() {
+            return Ok(id);
+        }
+    }
+    if let Some(id) = store::latest_ongoing_opponent(conn, user_id, seat)? {
+        if opponent(conn, user_id, &id).is_ok() {
+            return Ok(id);
+        }
+    }
+    Ok(persona::builtins()[0].id.clone())
+}
+
 fn require_game(conn: &Connection, user_id: i64) -> Res<GameRow> {
-    store::ongoing_game(conn, user_id)?.ok_or_else(|| "目前沒有進行中的對局".to_string())
+    let seat = current_seat(conn, user_id)?;
+    let current = current_opponent(conn, user_id, seat.as_deref())?;
+    store::ongoing_game(conn, user_id, &current, seat.as_deref())?.ok_or_else(|| "目前沒有進行中的對局".to_string())
+}
+
+fn build_session(conn: &Connection, user: UserView) -> Res<Session> {
+    let seat = current_seat(conn, user.id)?;
+    let opponent_id = current_opponent(conn, user.id, seat.as_deref())?;
+    let game = match store::ongoing_game(conn, user.id, &opponent_id, seat.as_deref())? {
+        Some(row) => Some(game::view(&row, None, None)?),
+        None => None,
+    };
+    let chronicle = ranking::compute(conn)?;
+    let mut recent = store::recent_games(conn, user.id, 30)?;
+    for game in &mut recent {
+        game.delta = chronicle.game_deltas.get(&game.id).copied();
+    }
+    Ok(Session {
+        opponents: opponents(conn, user.id)?,
+        ongoing: store::ongoing_opponents(conn, user.id, seat.as_deref())?,
+        seat,
+        tallies: store::tallies(conn, user.id)?,
+        recent,
+        opponent_id,
+        user,
+        game,
+    })
+}
+
+fn opponents(conn: &Connection, user_id: i64) -> Res<Vec<Persona>> {
+    let mut list = persona::builtins();
+    list.extend(store::list_custom(conn, user_id)?.iter().map(persona::from_custom));
+    Ok(list)
+}
+
+fn opponent(conn: &Connection, user_id: i64, id: &str) -> Res<Persona> {
+    if let Some(p) = persona::builtin_by_id(id) {
+        return Ok(p);
+    }
+    let custom = persona::parse_custom_id(id).ok_or_else(|| "沒有這位對手".to_string())?;
+    store::list_custom(conn, user_id)?
+        .iter()
+        .find(|s| s.id == custom)
+        .map(persona::from_custom)
+        .ok_or_else(|| "這位對手已被刪除".to_string())
+}
+
+fn roll() -> u64 {
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    let mut z = nanos.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn say(hero: &Persona, event: Event) -> Option<String> {
+    let lines = hero.lines.get(event);
+    (!lines.is_empty()).then(|| lines[(roll() % lines.len() as u64) as usize].to_string())
+}
+
+fn ending_line(hero: &Persona, view: &GameView) -> Option<String> {
+    match view.result.as_deref() {
+        Some("win") => say(hero, Event::Lose),
+        Some("loss") => say(hero, Event::Win),
+        _ => None,
+    }
 }
 
 fn conclude(conn: &Connection, row: &GameRow, ai: Option<AiInfo>) -> Res<GameView> {
@@ -50,7 +139,7 @@ pub fn log_front(level: String, message: String) {
 #[tauri::command]
 pub fn bootstrap(state: State<AppState>) -> Res<Bootstrap> {
     let conn = conn(&state)?;
-    Ok(Bootstrap { users: store::list_users(&conn)?, user: store::current_user(&conn)?, personas: PERSONAS })
+    Ok(Bootstrap { users: store::list_users(&conn)?, user: store::current_user(&conn)? })
 }
 
 #[tauri::command]
@@ -80,37 +169,147 @@ pub fn logout(state: State<AppState>) -> Res<()> {
 pub fn session(state: State<AppState>) -> Res<Session> {
     let conn = conn(&state)?;
     let user = require_user(&conn)?;
-    let game = match store::ongoing_game(&conn, user.id)? {
-        Some(row) => Some(game::view(&row, None, None)?),
-        None => None,
-    };
-    Ok(Session {
-        tallies: store::tallies(&conn, user.id)?,
-        recent: store::recent_games(&conn, user.id, 10)?,
-        user,
-        game,
+    build_session(&conn, user)
+}
+
+#[tauri::command]
+pub fn chronicle(state: State<AppState>) -> Res<Vec<ChronicleEntry>> {
+    Ok(ranking::compute(&*conn(&state)?)?.entries)
+}
+
+#[tauri::command]
+pub fn select_opponent(state: State<AppState>, opponent_id: String) -> Res<Session> {
+    let conn = conn(&state)?;
+    let user = require_user(&conn)?;
+    opponent(&conn, user.id, &opponent_id)?;
+    store::set_current_opponent(&conn, user.id, Some(&opponent_id))?;
+    build_session(&conn, user)
+}
+
+#[tauri::command]
+pub fn select_seat(state: State<AppState>, seat: Option<String>) -> Res<Session> {
+    let conn = conn(&state)?;
+    let user = require_user(&conn)?;
+    if let Some(id) = seat.as_deref() {
+        opponent(&conn, user.id, id)?;
+    }
+    store::set_current_seat(&conn, user.id, seat.as_deref())?;
+    build_session(&conn, user)
+}
+
+#[tauri::command]
+pub fn game_replay(state: State<AppState>, game_id: i64) -> Res<ReplayView> {
+    let conn = conn(&state)?;
+    let user = require_user(&conn)?;
+    let (row, result, reason, ended_at) =
+        store::finished_game(&conn, user.id, game_id)?.ok_or_else(|| "找不到這盤棋".to_string())?;
+    let mut pos = Position::start();
+    let mut moves = Vec::with_capacity(row.moves.len());
+    let mut boards = vec![pos.sq.to_vec()];
+    for &m in &row.moves {
+        moves.push(MoveView { from: from_sq(m), to: to_sq(m), text: notation::chinese(&pos, m) });
+        pos.make(m);
+        boards.push(pos.sq.to_vec());
+    }
+    Ok(ReplayView {
+        id: row.id,
+        opponent_id: row.opponent_id,
+        seat: row.seat,
+        player_color: row.player_color,
+        result,
+        reason,
+        ended_at,
+        moves,
+        boards,
     })
+}
+
+#[tauri::command]
+pub fn branch_from(state: State<AppState>, game_id: i64, ply: usize) -> Res<Session> {
+    let conn = conn(&state)?;
+    let user = require_user(&conn)?;
+    let (source, _, _, _) = store::finished_game(&conn, user.id, game_id)?.ok_or_else(|| "找不到這盤棋".to_string())?;
+    opponent(&conn, user.id, &source.opponent_id)?;
+    if ply > source.moves.len() {
+        return Err("沒有這一步".into());
+    }
+    if let Some(id) = source.seat.as_deref() {
+        opponent(&conn, user.id, id)?;
+    }
+    let seat = source.seat.as_deref();
+    if let Some(row) = store::ongoing_game(&conn, user.id, &source.opponent_id, seat)? {
+        if game::player_moves(&row) > 0 {
+            return Err("跟這位對手還有一盤沒下完，先下完或認輸".into());
+        }
+        store::delete_game(&conn, row.id)?;
+    }
+    let moves = source.moves[..ply].to_vec();
+    let id = store::create_game(&conn, user.id, &source.opponent_id, source.player_color, seat)?;
+    store::save_moves(&conn, id, &moves)?;
+    store::set_current_opponent(&conn, user.id, Some(&source.opponent_id))?;
+    store::set_current_seat(&conn, user.id, seat)?;
+    build_session(&conn, user)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub fn create_opponent(
+    state: State<AppState>,
+    name: String,
+    calc: u8,
+    steady: u8,
+    attack: u8,
+    defense: u8,
+    draw: i8,
+    resign: bool,
+) -> Res<Vec<Persona>> {
+    let conn = conn(&state)?;
+    let user = require_user(&conn)?;
+    if !(1..=5).contains(&steady) {
+        return Err("指標超出範圍".into());
+    }
+    let spec = CustomSpec { id: 0, name, calc, blunder: 5 - steady, attack, defense, draw, resign };
+    store::create_custom(&conn, user.id, &spec)?;
+    opponents(&conn, user.id)
+}
+
+#[tauri::command]
+pub fn delete_opponent(state: State<AppState>, opponent_id: String) -> Res<Vec<Persona>> {
+    let conn = conn(&state)?;
+    let user = require_user(&conn)?;
+    let id = persona::parse_custom_id(&opponent_id).ok_or_else(|| "內建人物不能刪除".to_string())?;
+    store::delete_custom(&conn, user.id, id)?;
+    store::delete_unfinished(&conn, user.id, &opponent_id)?;
+    if store::current_opponent(&conn, user.id)?.as_deref() == Some(opponent_id.as_str()) {
+        store::set_current_opponent(&conn, user.id, None)?;
+    }
+    if store::current_seat(&conn, user.id)?.as_deref() == Some(opponent_id.as_str()) {
+        store::set_current_seat(&conn, user.id, None)?;
+    }
+    opponents(&conn, user.id)
 }
 
 #[tauri::command]
 pub fn start_game(state: State<AppState>, opponent_id: String, color: i8) -> Res<GameView> {
     let conn = conn(&state)?;
     let user = require_user(&conn)?;
-    if persona::find(&opponent_id).is_none() {
-        return Err("沒有這位對手".into());
-    }
+    let hero = opponent(&conn, user.id, &opponent_id)?;
     if color != 1 && color != -1 {
         return Err("請選紅方或黑方".into());
     }
-    if let Some(row) = store::ongoing_game(&conn, user.id)? {
+    let seat = current_seat(&conn, user.id)?;
+    if let Some(row) = store::ongoing_game(&conn, user.id, &opponent_id, seat.as_deref())? {
         if game::player_moves(&row) > 0 {
             return Err("這盤還沒下完，要先認輸才能開新局".into());
         }
         store::delete_game(&conn, row.id)?;
     }
-    let id = store::create_game(&conn, user.id, &opponent_id, color)?;
-    let row = GameRow { id, opponent_id, player_color: color, moves: Vec::new() };
-    game::view(&row, None, None)
+    store::set_current_opponent(&conn, user.id, Some(&opponent_id))?;
+    let id = store::create_game(&conn, user.id, &opponent_id, color, seat.as_deref())?;
+    let row = GameRow { id, opponent_id, player_color: color, moves: Vec::new(), undo_count: 0, mood: 0, seat };
+    let mut view = game::view(&row, None, None)?;
+    view.line = say(&hero, Event::Start);
+    Ok(view)
 }
 
 #[tauri::command]
@@ -118,9 +317,12 @@ pub fn play_move(state: State<AppState>, from: usize, to: usize) -> Res<GameView
     let conn = conn(&state)?;
     let user = require_user(&conn)?;
     let mut row = require_game(&conn, user.id)?;
+    if row.seat.is_some() {
+        return Err("目前由 AI 代下，請按「下一步」".into());
+    }
     let mut pos = game::replay(&row.moves)?;
     if pos.turn != row.player_color {
-        return Err("還沒輪到你".into());
+        return Err("還沒輪到我方".into());
     }
     if from >= 90 || to >= 90 {
         return Err("這步不合規則".into());
@@ -130,36 +332,102 @@ pub fn play_move(state: State<AppState>, from: usize, to: usize) -> Res<GameView
         return Err("這步不合規則".into());
     }
     row.moves.push(m);
-    conclude(&conn, &row, None)
+    let mut view = conclude(&conn, &row, None)?;
+    if view.finished {
+        if let Ok(hero) = opponent(&conn, user.id, &row.opponent_id) {
+            view.line = ending_line(&hero, &view);
+        }
+    }
+    Ok(view)
 }
 
 #[tauri::command(async)]
 pub fn ai_move(state: State<AppState>) -> Res<GameView> {
-    let (snapshot, mut pos) = {
-        let conn = conn(&state)?;
+    ai_step(&state, false)
+}
+
+#[tauri::command(async)]
+pub fn seat_move(state: State<AppState>) -> Res<GameView> {
+    ai_step(&state, true)
+}
+
+fn ai_step(state: &State<AppState>, for_seat: bool) -> Res<GameView> {
+    let started = Instant::now();
+    let (snapshot, mut pos, hero, rival) = {
+        let conn = conn(state)?;
         let user = require_user(&conn)?;
         let row = require_game(&conn, user.id)?;
         let pos = game::replay(&row.moves)?;
-        (row, pos)
+        let rival = opponent(&conn, user.id, &row.opponent_id)?;
+        let hero = if for_seat {
+            let seat = row.seat.as_deref().ok_or_else(|| "目前不是 AI 代下".to_string())?;
+            opponent(&conn, user.id, seat)?
+        } else {
+            rival.clone()
+        };
+        (row, pos, hero, rival)
     };
-    if pos.turn == snapshot.player_color {
-        return Err("現在輪到你下".into());
+    let seat_turn = pos.turn == snapshot.player_color;
+    if for_seat != seat_turn {
+        return Err(if for_seat { "現在輪到對手" } else { "現在輪到我方" }.into());
     }
-    let hero = persona::find(&snapshot.opponent_id).ok_or_else(|| "沒有這位對手".to_string())?;
-    let result = {
+    let decision = {
         let mut searcher = state.searcher.lock().map_err(|_| "AI 忙碌中".to_string())?;
-        searcher.think(&mut pos, hero.style(), hero.think_time(), 64)
+        ai::decide(&mut pos, &hero, &mut searcher, roll()).ok_or_else(|| "AI 無棋可走".to_string())?
     };
-    let m = result.mv.ok_or_else(|| "AI 無棋可走".to_string())?;
+    std::thread::sleep(Duration::from_millis(hero.pace_ms).saturating_sub(started.elapsed()));
 
+    let conn = conn(state)?;
+    let user = require_user(&conn)?;
+    let mut row = store::ongoing_by_id(&conn, user.id, snapshot.id)?.ok_or_else(|| "對局已經變更".to_string())?;
+    if row.moves != snapshot.moves {
+        return Err("對局已經變更".into());
+    }
+
+    if decision.resign {
+        let reason = format!("{}投降", hero.name);
+        let result = if for_seat { "loss" } else { "win" };
+        store::finish_game(&conn, row.id, &row.moves, result, &reason)?;
+        let mut view = game::view(&row, Some((result, &reason)), Some(decision.info))?;
+        view.line = if for_seat { say(&rival, Event::Win) } else { say(&hero, Event::Resign) };
+        return Ok(view);
+    }
+
+    let captured = pos.sq[to_sq(decision.mv)].abs();
+    let info = decision.info.clone();
+    row.moves.push(decision.mv);
+    let mut view = conclude(&conn, &row, Some(decision.info))?;
+    if for_seat {
+        view.line = if view.finished { ending_line(&rival, &view) } else { None };
+        return Ok(view);
+    }
+    view.line = if view.finished {
+        ending_line(&hero, &view)
+    } else if view.check_square.is_some() {
+        say(&hero, Event::Check)
+    } else if matches!(captured, ROOK | KNIGHT | CANNON) {
+        say(&hero, Event::Capture)
+    } else if !info.book && info.score < -LOSING_AT && row.mood == 0 {
+        store::set_mood(&conn, row.id, 1)?;
+        say(&hero, Event::Losing)
+    } else {
+        None
+    };
+    Ok(view)
+}
+
+#[tauri::command]
+pub fn undo_move(state: State<AppState>) -> Res<GameView> {
     let conn = conn(&state)?;
     let user = require_user(&conn)?;
     let mut row = require_game(&conn, user.id)?;
-    if row.id != snapshot.id || row.moves != snapshot.moves {
-        return Err("對局已經變更".into());
+    if row.seat.is_some() || !game::can_undo(&row) {
+        return Err("現在不能悔棋".into());
     }
-    row.moves.push(m);
-    conclude(&conn, &row, Some(AiInfo { depth: result.depth, score: result.score, nodes: result.nodes }))
+    row.moves.truncate(row.moves.len() - 2);
+    store::undo_moves(&conn, row.id, &row.moves)?;
+    row.undo_count += 1;
+    game::view(&row, None, None)
 }
 
 #[tauri::command]
@@ -168,5 +436,9 @@ pub fn resign(state: State<AppState>) -> Res<GameView> {
     let user = require_user(&conn)?;
     let row = require_game(&conn, user.id)?;
     store::finish_game(&conn, row.id, &row.moves, "loss", "認輸")?;
-    game::view(&row, Some(("loss", "認輸")), None)
+    let mut view = game::view(&row, Some(("loss", "認輸")), None)?;
+    if let Ok(hero) = opponent(&conn, user.id, &row.opponent_id) {
+        view.line = say(&hero, Event::Win);
+    }
+    Ok(view)
 }

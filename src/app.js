@@ -1,20 +1,33 @@
 const $ = (id) => document.getElementById(id);
 
 const state = {
-  personas: [],
   users: [],
   session: null,
   game: null,
   selected: null,
-  thinking: false,
+  pendingAi: new Set(),
   unlockUser: null,
   resignArmed: false,
+  deleteArmed: null,
+  line: null,
+  replay: null,
 };
 
 const RESULT_TEXT = { win: '勝', loss: '負', draw: '和' };
+const DRAW_LABELS = ['不和', '略求勝', '中立', '願和', '想和'];
+const DELETED = { id: '', name: '（已刪除）', title: '', quote: '', blurb: '', calc: 0, blunder: 0, attack: 0, defense: 0, draw: 0, custom: true };
+
+function opponents() {
+  return state.session ? state.session.opponents : [];
+}
 
 function persona(id) {
-  return state.personas.find((p) => p.id === id) || state.personas[0];
+  return opponents().find((p) => p.id === id) || { ...DELETED, id };
+}
+
+function tally(id) {
+  const t = state.session && state.session.tallies.find((x) => x.opponent_id === id);
+  return t || { wins: 0, losses: 0, draws: 0 };
 }
 
 function el(tag, attrs = {}, ...children) {
@@ -39,7 +52,6 @@ function show(view) {
 async function boot() {
   try {
     const data = await API.bootstrap();
-    state.personas = data.personas;
     state.users = data.users;
     if (data.user) {
       await enterGame();
@@ -55,8 +67,7 @@ async function boot() {
 function showLogin() {
   state.unlockUser = null;
   $('unlock-form').hidden = true;
-  const list = $('user-list');
-  list.replaceChildren(
+  $('user-list').replaceChildren(
     ...state.users.map((user) =>
       el('li', {},
         el('button', { class: 'user', type: 'button', onclick: () => pickUser(user) },
@@ -67,7 +78,6 @@ function showLogin() {
     ),
   );
   $('no-users').hidden = state.users.length > 0;
-  $('user-card').hidden = false;
   show('login');
 }
 
@@ -116,41 +126,92 @@ $('create-form').addEventListener('submit', async (event) => {
   }
 });
 
-$('switch-user').addEventListener('click', async () => {
-  if (state.thinking) return;
+$('to-login').addEventListener('click', async () => {
   await API.logout();
   const data = await API.bootstrap();
   state.users = data.users;
   state.session = null;
   state.game = null;
+  state.replay = null;
+  setMenu(false);
   showLogin();
 });
 
-async function enterGame() {
-  state.session = await API.session();
-  state.game = state.session.game;
+function applySession(session) {
+  state.session = session;
+  state.game = session.game;
   state.selected = null;
+  state.resignArmed = false;
+  state.replay = null;
+  state.line = null;
+}
+
+async function enterGame() {
+  applySession(await API.session());
   $('me-name').textContent = state.session.user.name;
+  $('custom-card').hidden = true;
   show('game');
   render();
-  if (state.game && state.game.ai_turn) aiTurn();
+  maybeAi();
+}
+
+function currentId() {
+  return state.session ? state.session.opponent_id : null;
+}
+
+function seatMode() {
+  return !!(state.session && state.session.seat);
+}
+
+function seatName() {
+  if (seatMode()) return persona(state.session.seat).name;
+  return state.session ? state.session.user.name : '';
+}
+
+function thinking() {
+  return !!state.game && state.pendingAi.has(state.game.id);
+}
+
+function playable() {
+  const game = state.game;
+  return !state.replay && !seatMode() && game && !game.finished && !game.ai_turn && !thinking();
+}
+
+function canRestart() {
+  const game = state.game;
+  return !game || game.finished || (!thinking() && playerMoveCount(game) === 0);
+}
+
+function playerMoveCount(game) {
+  const first = game.player_color === 1 ? 0 : 1;
+  return Math.floor((game.moves.length + 1 - first) / 2);
+}
+
+function markOngoing(view) {
+  const list = state.session.ongoing.filter((id) => id !== view.opponent_id);
+  if (!view.finished && view.moves.length > 0) list.push(view.opponent_id);
+  state.session.ongoing = list;
+}
+
+function accept(view) {
+  markOngoing(view);
+  if (view.opponent_id !== currentId()) return false;
+  state.game = view;
+  if (view.line) state.line = view.line;
+  return true;
 }
 
 async function refreshRecord() {
   const fresh = await API.session();
   state.session.tallies = fresh.tallies;
   state.session.recent = fresh.recent;
-  renderRecord();
+  state.session.ongoing = fresh.ongoing;
+  render();
 }
 
 function legalTargets(from) {
   if (!state.game) return [];
   return state.game.legal.filter(([f]) => f === from).map(([, t]) => t);
-}
-
-function playable() {
-  const game = state.game;
-  return game && !game.finished && !game.ai_turn && !state.thinking;
 }
 
 $('board').addEventListener('click', async (event) => {
@@ -163,7 +224,7 @@ $('board').addEventListener('click', async (event) => {
     const from = state.selected;
     state.selected = null;
     try {
-      state.game = await API.playMove(from, square);
+      accept(await API.playMove(from, square));
     } catch (error) {
       toast(error);
     }
@@ -182,27 +243,42 @@ function afterMove() {
   if (!state.game) return;
   if (state.game.finished) {
     refreshRecord();
-  } else if (state.game.ai_turn) {
-    aiTurn();
+  } else {
+    maybeAi();
   }
 }
 
-async function aiTurn() {
-  state.thinking = true;
+function maybeAi() {
+  const game = state.game;
+  if (seatMode()) return;
+  if (game && game.ai_turn && !game.finished && !state.pendingAi.has(game.id)) aiTurn(game.id);
+}
+
+function step() {
+  const game = state.game;
+  if (!game || game.finished || state.pendingAi.has(game.id)) return;
+  aiTurn(game.id, !game.ai_turn);
+}
+
+async function aiTurn(gameId, forSeat = false) {
+  state.pendingAi.add(gameId);
   render();
+  let shown = false;
   try {
-    state.game = await API.aiMove();
+    shown = accept(await (forSeat ? API.seatMove() : API.aiMove()));
   } catch (error) {
-    toast(error);
+    if (state.game && state.game.id === gameId) toast(error);
   }
-  state.thinking = false;
+  state.pendingAi.delete(gameId);
   render();
-  afterMove();
+  if (shown) afterMove();
+  else renderSidebar();
 }
 
 async function startGame(color) {
   try {
-    state.game = await API.startGame(persona().id, color);
+    state.line = null;
+    accept(await API.startGame(currentId(), color));
     state.selected = null;
     state.resignArmed = false;
     render();
@@ -221,7 +297,7 @@ async function resign() {
   }
   state.resignArmed = false;
   try {
-    state.game = await API.resign();
+    accept(await API.resign());
     state.selected = null;
     render();
     refreshRecord();
@@ -230,12 +306,180 @@ async function resign() {
   }
 }
 
-function playerMoveCount(game) {
-  const first = game.player_color === 1 ? 0 : 1;
-  return Math.floor((game.moves.length + 1 - first) / 2);
+async function undoMove() {
+  if (!state.game || !state.game.can_undo || thinking()) return;
+  try {
+    accept(await API.undoMove());
+    state.selected = null;
+    render();
+  } catch (error) {
+    toast(error);
+  }
+}
+
+function setMenu(which) {
+  const opponent = which === 'opponent';
+  const account = which === 'account';
+  $('opponent-menu').hidden = !opponent;
+  $('account-menu').hidden = !account;
+  $('menu-backdrop').hidden = !(opponent || account);
+  $('open-menu').setAttribute('aria-expanded', String(opponent));
+  $('open-account').setAttribute('aria-expanded', String(account));
+}
+
+$('open-menu').addEventListener('click', () => setMenu($('opponent-menu').hidden ? 'opponent' : null));
+$('close-menu').addEventListener('click', () => setMenu(false));
+$('close-account').addEventListener('click', () => setMenu(false));
+$('open-account').addEventListener('click', async () => {
+  if (!$('account-menu').hidden) {
+    setMenu(false);
+    return;
+  }
+  try {
+    state.users = (await API.bootstrap()).users;
+  } catch (error) {
+    toast(error);
+  }
+  state.accountUnlock = null;
+  renderAccount();
+  setMenu('account');
+});
+
+function renderAccount() {
+  const me = state.session ? state.session.user.id : null;
+  $('account-list').replaceChildren(...state.users.map((user) =>
+    el('li', {},
+      el('button', { class: `pick ${user.id === me ? 'chosen' : ''}`, type: 'button', onclick: () => switchAccount(user) },
+        el('span', { class: 'pick-text' },
+          el('span', {}, el('b', {}, user.name), user.has_password ? ' 🔒' : '', user.id === me ? el('span', { class: 'tag' }, '目前') : null),
+          el('small', { class: 'pick-stats muted' }, `${user.wins}勝 ${user.losses}負 ${user.draws}和`),
+        ),
+      ),
+    ),
+  ));
+  const seat = state.session ? state.session.seat : null;
+  const seatItem = (id, name, detail) => el('li', {},
+    el('button', { class: `pick ${seat === id ? 'chosen' : ''}`, type: 'button', onclick: () => chooseSeat(id) },
+      id ? seal(persona(id), 'small-seal') : null,
+      el('span', { class: 'pick-text' }, el('b', {}, name), el('small', { class: 'pick-stats muted' }, detail)),
+    ),
+  );
+  $('seat-list').replaceChildren(
+    seatItem(null, '自己下', `${state.session ? state.session.user.name : ''}親自在棋盤上走子`),
+    ...opponents().map((p) => seatItem(p.id, `${p.name}代下`, `算${p.calc} 穩${5 - p.blunder} · 攻${p.attack} 守${p.defense}`)),
+  );
+  const unlock = state.accountUnlock;
+  $('account-unlock').hidden = !unlock;
+  if (unlock) $('account-unlock-label').textContent = `「${unlock.name}」的密碼`;
+}
+
+async function switchAccount(user, password = null) {
+  if (state.session && user.id === state.session.user.id) {
+    setMenu(false);
+    return;
+  }
+  if (user.has_password && password === null) {
+    state.accountUnlock = user;
+    renderAccount();
+    $('account-error').textContent = '';
+    $('account-password').value = '';
+    $('account-password').focus();
+    return;
+  }
+  try {
+    await API.login(user.id, password);
+    state.accountUnlock = null;
+    setMenu(false);
+    await enterGame();
+  } catch (error) {
+    $('account-error').textContent = String(error);
+  }
+}
+
+$('account-unlock').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (state.accountUnlock) switchAccount(state.accountUnlock, $('account-password').value);
+});
+
+$('account-unlock-cancel').addEventListener('click', () => {
+  state.accountUnlock = null;
+  renderAccount();
+});
+
+async function chooseSeat(id) {
+  setMenu(false);
+  if (state.session && state.session.seat === id) return;
+  try {
+    applySession(await API.selectSeat(id));
+    render();
+    maybeAi();
+  } catch (error) {
+    toast(error);
+  }
+}
+$('menu-backdrop').addEventListener('click', () => setMenu(false));
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') setMenu(false); });
+
+async function chooseOpponent(id) {
+  setMenu(false);
+  if (id === currentId() && !state.replay) return;
+  try {
+    applySession(await API.selectOpponent(id));
+    state.deleteArmed = null;
+    render();
+    maybeAi();
+  } catch (error) {
+    toast(error);
+  }
+}
+
+async function deleteOpponent(id) {
+  if (state.deleteArmed !== id) {
+    state.deleteArmed = id;
+    renderSidebar();
+    setTimeout(() => { if (state.deleteArmed === id) { state.deleteArmed = null; renderSidebar(); } }, 3000);
+    return;
+  }
+  try {
+    await API.deleteOpponent(id);
+    state.deleteArmed = null;
+    applySession(await API.session());
+    render();
+  } catch (error) {
+    toast(error);
+  }
+}
+
+async function openReplay(gameId) {
+  try {
+    const view = await API.gameReplay(gameId);
+    state.replay = { view, step: view.moves.length };
+    state.selected = null;
+    render();
+  } catch (error) {
+    toast(error);
+  }
+}
+
+function replayStep(step) {
+  const r = state.replay;
+  r.step = Math.max(0, Math.min(r.view.moves.length, step));
+  render();
+}
+
+async function branchHere() {
+  const r = state.replay;
+  try {
+    applySession(await API.branchFrom(r.view.id, r.step));
+    render();
+    maybeAi();
+  } catch (error) {
+    toast(error);
+  }
 }
 
 function render() {
+  renderSidebar();
   renderHero();
   renderBoard();
   renderStatus();
@@ -245,6 +489,17 @@ function render() {
 }
 
 function renderBoard() {
+  const r = state.replay;
+  if (r) {
+    const move = r.step > 0 ? r.view.moves[r.step - 1] : null;
+    Board.render($('board'), {
+      board: r.view.boards[r.step],
+      flipped: r.view.player_color === -1,
+      lastMove: move ? [move.from, move.to] : null,
+    });
+    $('board').classList.add('waiting');
+    return;
+  }
   const game = state.game;
   const last = game && game.moves.length ? game.moves[game.moves.length - 1] : null;
   Board.render($('board'), {
@@ -258,44 +513,127 @@ function renderBoard() {
   $('board').classList.toggle('waiting', !playable());
 }
 
-function meter(label, value) {
+function meter(label, value, max = 5, text = value) {
   const bar = el('span', { class: 'meter-bar' });
-  bar.style.setProperty('--value', String(value / 5));
-  return el('div', { class: 'meter' }, el('span', { class: 'meter-label' }, label), bar, el('span', { class: 'meter-value' }, value));
+  bar.style.setProperty('--value', String(value / max));
+  return el('div', { class: 'meter' }, el('span', { class: 'meter-label' }, label), bar, el('span', { class: 'meter-value' }, text));
 }
 
-function renderHero() {
-  const hero = persona(state.game ? state.game.opponent_id : undefined);
-  if (!hero) return;
-  $('hero-card').replaceChildren(
-    el('div', { class: 'hero-head' },
-      el('span', { class: 'hero-seal' }, hero.name.slice(0, 1)),
-      el('div', {}, el('h2', {}, hero.name, el('small', { class: 'muted' }, ` · ${hero.title}`)), el('p', { class: 'quote' }, `「${hero.quote}」`)),
-    ),
-    el('p', { class: 'small' }, hero.blurb),
-    el('div', { class: 'meters' }, meter('算', hero.calc), meter('攻', hero.attack), meter('守', hero.defense)),
+function seal(hero, extra = '') {
+  const beaten = hero.id && tally(hero.id).wins > 0;
+  return el('span', { class: `hero-seal ${beaten ? 'beaten' : ''} ${extra}`, title: beaten ? '已經贏過' : '還沒贏過' },
+    (hero.name || '？').slice(0, 1),
+    beaten ? el('span', { class: 'stamp' }, '勝') : null,
   );
 }
 
+function currentHero() {
+  return persona(state.replay ? state.replay.view.opponent_id : currentId());
+}
+
+function renderSidebar() {
+  if (!state.session) return;
+  $('menu-current').textContent = persona(currentId()).name;
+  $('me-name').textContent = state.session.user.name + (seatMode() ? `（${seatName()}代下）` : '');
+  const ongoing = new Set(state.session.ongoing);
+  const items = opponents().map((hero) => {
+    const t = tally(hero.id);
+    const chosen = hero.id === currentId() && !state.replay;
+    const tags = [];
+    if (ongoing.has(hero.id)) tags.push(el('span', { class: 'tag' }, '對局中'));
+    const del = hero.custom
+      ? el('button', {
+        class: `mini ${state.deleteArmed === hero.id ? 'danger' : ''}`,
+        type: 'button',
+        title: '刪除這位自創對手',
+        onclick: (event) => { event.stopPropagation(); deleteOpponent(hero.id); },
+      }, state.deleteArmed === hero.id ? '確定？' : '刪除')
+      : null;
+    return el('li', {},
+      el('button', { class: `pick ${chosen ? 'chosen' : ''}`, type: 'button', onclick: () => chooseOpponent(hero.id) },
+        seal(hero, 'small-seal'),
+        el('span', { class: 'pick-text' },
+          el('span', {}, el('b', {}, hero.name), ...tags),
+          el('small', { class: 'pick-stats muted' }, `算${hero.calc} 穩${5 - hero.blunder} · 攻${hero.attack} 守${hero.defense}`),
+          el('small', { class: 'pick-stats muted' }, `${t.wins}勝 ${t.losses}負 ${t.draws}和`),
+        ),
+        del,
+      ),
+    );
+  });
+  $('opponent-list').replaceChildren(...items);
+}
+
+function renderHero() {
+  const hero = currentHero();
+  const children = [
+    el('div', { class: 'hero-head' },
+      seal(hero),
+      el('div', {},
+        el('h2', {}, hero.name, hero.title ? el('small', { class: 'muted' }, ` · ${hero.title}`) : null),
+        hero.quote ? el('p', { class: 'quote' }, `「${hero.quote}」`) : null,
+      ),
+    ),
+  ];
+  if (state.line && !state.replay) children.push(el('p', { class: 'bubble' }, state.line));
+  if (hero.blurb) children.push(el('p', { class: 'small' }, hero.blurb));
+  if (hero.calc) {
+    children.push(
+      el('div', { class: 'meter-group' },
+        el('h4', {}, '強度'),
+        meter('算', hero.calc),
+        meter('穩', 5 - hero.blunder),
+      ),
+      el('div', { class: 'meter-group' },
+        el('h4', {}, '棋風'),
+        meter('攻', hero.attack),
+        meter('守', hero.defense),
+        meter('和', hero.draw + 3, 5, DRAW_LABELS[hero.draw + 2]),
+      ),
+    );
+  }
+  $('hero-card').replaceChildren(...children);
+}
+
 function renderStatus() {
-  const game = state.game;
-  const hero = persona(game ? game.opponent_id : undefined);
   const status = $('status');
   status.className = 'status';
+  const r = state.replay;
+  if (r) {
+    const ours = r.view.seat ? `${persona(r.view.seat).name}（我方）` : state.session.user.name;
+    const result = { win: `${ours}勝`, loss: `${persona(r.view.opponent_id).name}（對手）勝`, draw: '和棋' }[r.view.result];
+    status.textContent = `棋譜重播：${result}（${r.view.reason}）`;
+    $('ai-info').textContent = `第 ${r.step} / ${r.view.moves.length} 步${r.step ? `：${r.view.moves[r.step - 1].text}` : '（開局）'}`;
+    return;
+  }
+  const game = state.game;
+  const hero = currentHero();
   let info = '';
+  const sideName = (color) => (color === 1 ? '紅' : '黑');
   if (!game) {
-    status.textContent = `選擇先後手，向${hero.name}挑戰。`;
+    status.textContent = seatMode()
+      ? `${seatName()}代${state.session.user.name}上陣，選先後手。`
+      : `${seatName()}選好先後手，向${hero.name}挑戰。`;
   } else if (game.finished) {
-    const text = { win: '你贏了！', loss: `${hero.name}獲勝。`, draw: '和棋。' }[game.result];
+    const ours = seatMode() ? `${seatName()}（我方）` : seatName();
+    const text = { win: `${ours}獲勝！`, loss: `${hero.name}（對手）獲勝。`, draw: '和棋。' }[game.result];
     status.textContent = `${text}（${game.reason}）`;
     status.classList.add(game.result);
-  } else if (state.thinking || game.ai_turn) {
+  } else if (thinking()) {
+    status.textContent = `${game.ai_turn ? hero.name : seatName()}思考中…`;
+    status.classList.add('thinking');
+  } else if (seatMode()) {
+    const mover = game.ai_turn ? hero.name : seatName();
+    status.textContent = `輪到${mover}（${sideName(game.turn)}）：按「下一步」`;
+  } else if (game.ai_turn) {
     status.textContent = `${hero.name}思考中…`;
     status.classList.add('thinking');
   } else {
-    status.textContent = game.check_square != null ? '將軍！輪到你應將。' : '輪到你下。';
+    status.textContent = game.check_square != null ? `將軍！輪到${seatName()}應將。` : `輪到${seatName()}下。`;
   }
-  if (game && game.ai) {
+  if (game && game.ai && game.ai.book) {
+    info = '上一步：開局庫';
+  } else if (game && game.ai) {
     const score = Math.abs(game.ai.score) > 29000 ? (game.ai.score > 0 ? '已算到殺棋' : '自知必敗') : `評估 ${game.ai.score > 0 ? '+' : ''}${game.ai.score}`;
     info = `上一步：算到第 ${game.ai.depth} 層，${(game.ai.nodes / 10000).toFixed(0)} 萬個局面，${score}`;
   }
@@ -303,50 +641,144 @@ function renderStatus() {
 }
 
 function renderActions() {
-  const game = state.game;
   const actions = $('actions');
-  const canRestart = !game || game.finished || (!state.thinking && playerMoveCount(game) === 0);
-  if (canRestart) {
+  const r = state.replay;
+  if (r) {
+    const nav = [
+      ['⏮', 0, '回到開局'],
+      ['◀', r.step - 1, '上一步'],
+      ['▶', r.step + 1, '下一步'],
+      ['⏭', r.view.moves.length, '最後一步'],
+    ].map(([label, n, title]) => {
+      const b = el('button', { title, onclick: () => replayStep(n) }, label);
+      b.disabled = n < 0 || n > r.view.moves.length || n === r.step;
+      return b;
+    });
     actions.replaceChildren(
-      el('button', { class: 'primary', onclick: () => startGame(1) }, '執紅先手'),
-      el('button', { onclick: () => startGame(-1) }, '執黑後手'),
+      el('div', { class: 'row nav' }, ...nav),
+      el('div', { class: 'row' },
+        el('button', { class: 'primary', onclick: branchHere }, '從這步重下'),
+        el('button', { onclick: () => { state.replay = null; render(); } }, '返回'),
+      ),
     );
-  } else {
-    const button = el('button', { class: state.resignArmed ? 'danger' : '', onclick: resign }, state.resignArmed ? '確定認輸？' : '認輸');
-    button.disabled = state.thinking;
-    actions.replaceChildren(button);
+    return;
   }
+  const game = state.game;
+  const buttons = [];
+  if (seatMode() && game && !game.finished) {
+    const next = el('button', { class: 'primary', onclick: step }, '下一步');
+    next.disabled = thinking();
+    buttons.push(next);
+  }
+  if (canRestart()) {
+    const who = seatMode() ? seatName() : '';
+    buttons.push(
+      el('button', { class: buttons.length ? '' : 'primary', onclick: () => startGame(1) }, `${who}執紅先手`),
+      el('button', { onclick: () => startGame(-1) }, `${who}執黑後手`),
+    );
+  } else if (seatMode()) {
+    const end = el('button', { class: state.resignArmed ? 'danger' : '', onclick: resign }, state.resignArmed ? '確定結束？' : '結束這盤');
+    end.disabled = thinking();
+    buttons.push(end);
+  } else {
+    const undo = el('button', { onclick: undoMove }, game.undo_count ? `悔棋（已 ${game.undo_count} 次）` : '悔棋');
+    undo.disabled = thinking() || !game.can_undo;
+    const resignButton = el('button', { class: state.resignArmed ? 'danger' : '', onclick: resign }, state.resignArmed ? '確定認輸？' : '認輸');
+    resignButton.disabled = thinking();
+    buttons.push(undo, resignButton);
+  }
+  actions.replaceChildren(...buttons);
 }
 
 function renderMoves() {
   const list = $('move-list');
-  const moves = state.game ? state.game.moves : [];
+  const r = state.replay;
+  const moves = r ? r.view.moves : state.game ? state.game.moves : [];
   const rows = [];
   for (let i = 0; i < moves.length; i += 2) {
-    rows.push(el('li', {}, el('span', { class: 'mv red' }, moves[i].text), el('span', { class: 'mv black' }, moves[i + 1] ? moves[i + 1].text : '')));
+    const cell = (k) => {
+      if (!moves[k]) return el('span', { class: 'mv' }, '');
+      const current = r && r.step === k + 1;
+      const node = el('span', { class: `mv ${k % 2 ? 'black' : 'red'} ${current ? 'current' : ''}` }, moves[k].text);
+      if (r) node.addEventListener('click', () => replayStep(k + 1));
+      return node;
+    };
+    rows.push(el('li', {}, cell(i), cell(i + 1)));
   }
   list.replaceChildren(...rows);
-  list.scrollTop = list.scrollHeight;
+  const current = list.querySelector('.current');
+  if (current) current.scrollIntoView({ block: 'nearest' });
+  else if (!r) list.scrollTop = list.scrollHeight;
 }
 
 function renderRecord() {
   const session = state.session;
   if (!session) return;
-  const hero = persona();
-  const tally = session.tallies.find((t) => t.opponent_id === hero.id) || { wins: 0, losses: 0, draws: 0 };
-  const summary = el('p', {}, `對${hero.name}：`, el('b', {}, `${tally.wins} 勝 ${tally.losses} 負 ${tally.draws} 和`));
+  const hero = persona(currentId());
+  const t = tally(hero.id);
+  const summary = el('p', {}, `對${hero.name}：`, el('b', {}, `${t.wins} 勝 ${t.losses} 負 ${t.draws} 和`));
   const recent = session.recent.length
     ? el('ul', { class: 'recent' },
-      ...session.recent.slice(0, 5).map((g) =>
+      ...session.recent.map((g) =>
         el('li', {},
-          el('span', { class: `badge ${g.result}` }, RESULT_TEXT[g.result]),
-          ` ${persona(g.opponent_id).name} · ${g.player_color === 1 ? '執紅' : '執黑'} · ${g.reason} · ${Math.ceil(g.plies / 2)} 回合`,
-          el('small', { class: 'muted' }, ` ${g.ended_at.slice(5, 16)}`),
+          el('button', {
+            class: `recent-item ${state.replay && state.replay.view.id === g.id ? 'chosen' : ''}`,
+            type: 'button',
+            title: '點開重播',
+            onclick: () => openReplay(g.id),
+          },
+            el('span', { class: `badge ${g.result}` }, RESULT_TEXT[g.result]),
+            ` ${g.seat ? `${persona(g.seat).name}代下 對 ` : ''}${persona(g.opponent_id).name} · ${g.player_color === 1 ? '執紅' : '執黑'} · ${g.reason} · ${Math.ceil(g.plies / 2)} 回合${g.undo_count ? ` · 悔棋 ${g.undo_count} 次` : ''}`,
+            el('small', { class: 'muted' }, ` ${g.ended_at.slice(5, 16)}`),
+          ),
         ),
       ),
     )
     : el('p', { class: 'muted small' }, '還沒有完成的對局。');
-  $('record').replaceChildren(summary, recent);
+  $('record').replaceChildren(summary, el('p', { class: 'muted small' }, '每盤都會自動保留，點一盤可以重播。'), recent);
 }
+
+$('open-custom').addEventListener('click', () => {
+  setMenu(false);
+  $('custom-card').hidden = false;
+  $('custom-error').textContent = '';
+  $('custom-card').scrollIntoView({ block: 'nearest' });
+  $('custom-form').name.focus();
+});
+
+$('custom-cancel').addEventListener('click', () => {
+  $('custom-card').hidden = true;
+});
+
+for (const input of $('custom-form').querySelectorAll('input[type=range]')) {
+  const out = $('custom-form').querySelector(`output[for=${input.id}]`);
+  const update = () => { out.textContent = input.name === 'draw' ? DRAW_LABELS[Number(input.value) + 2] : input.value; };
+  input.addEventListener('input', update);
+  update();
+}
+
+$('custom-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const f = event.currentTarget;
+  try {
+    const list = await API.createOpponent({
+      name: f.name.value,
+      calc: Number(f.calc.value),
+      steady: Number(f.steady.value),
+      attack: Number(f.attack.value),
+      defense: Number(f.defense.value),
+      draw: Number(f.draw.value),
+      resign: f.resign.checked,
+    });
+    state.session.opponents = list;
+    f.name.value = '';
+    $('custom-card').hidden = true;
+    const created = list.filter((p) => p.custom).pop();
+    if (created) await chooseOpponent(created.id);
+    else render();
+  } catch (error) {
+    $('custom-error').textContent = String(error);
+  }
+});
 
 boot();

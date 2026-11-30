@@ -259,12 +259,63 @@ impl MoveList {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Violation {
+    Check,
+    Chase,
+    Mixed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepVerdict {
+    Draw,
+    Loses { side: i8, kind: Violation },
+}
+
+fn chase_rank(kind: i8) -> i32 {
+    match kind {
+        ROOK => 3,
+        KNIGHT | CANNON => 2,
+        _ => 1,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Undo {
     mv: Move,
     captured: i8,
     hash: u64,
     material: i32,
+    style: (i32, i32),
+}
+
+fn piece_style(p: i8, s: usize, kings: [usize; 2]) -> (i32, i32) {
+    let side = p.signum();
+    let (r, c) = (row(s), col(s));
+    let enemy_king = kings[side_index(-side)];
+    let (er, ec) = (row(enemy_king), col(enemy_king));
+    let (mut attack, mut defense) = (0, 0);
+    match p.abs() {
+        ADVISOR => defense += 14,
+        BISHOP => defense += 10,
+        kind @ (ROOK | KNIGHT | CANNON | PAWN) => {
+            if crossed_river(r, side) {
+                let distance = (r - er).abs() + (c - ec).abs();
+                let weight = match kind {
+                    KNIGHT => 4,
+                    ROOK | CANNON => 3,
+                    _ => 2,
+                };
+                attack += (9 - distance).max(0) * weight;
+            }
+            if (r - er).abs() <= 2 && (c - ec).abs() <= 2 {
+                defense += 12;
+            }
+        }
+        _ => {}
+    }
+    let sign = side as i32;
+    (attack * sign, defense * sign)
 }
 
 #[derive(Clone)]
@@ -274,6 +325,8 @@ pub struct Position {
     pub kings: [usize; 2],
     pub hash: u64,
     pub material: i32,
+    pub style_attack: i32,
+    pub style_defense: i32,
     hist: Vec<Undo>,
 }
 
@@ -283,7 +336,8 @@ impl Position {
     }
 
     pub fn from_board(sq: [i8; 90], turn: i8) -> Self {
-        let mut pos = Self { sq, turn, kings: [0, 0], hash: 0, material: 0, hist: Vec::with_capacity(256) };
+        let mut pos =
+            Self { sq, turn, kings: [0, 0], hash: 0, material: 0, style_attack: 0, style_defense: 0, hist: Vec::with_capacity(256) };
         for (s, &p) in sq.iter().enumerate() {
             if p == 0 {
                 continue;
@@ -299,14 +353,39 @@ impl Position {
         if turn == BLACK {
             pos.hash ^= ZOBRIST_SIDE;
         }
+        (pos.style_attack, pos.style_defense) = pos.compute_style();
         pos
+    }
+
+    pub fn compute_style(&self) -> (i32, i32) {
+        let (mut attack, mut defense) = (0, 0);
+        for (s, &p) in self.sq.iter().enumerate() {
+            if p != 0 && p.abs() != KING {
+                let (a, d) = piece_style(p, s, self.kings);
+                attack += a;
+                defense += d;
+            }
+        }
+        if self.kings[0] == 85 {
+            defense += 8;
+        }
+        if self.kings[1] == 4 {
+            defense -= 8;
+        }
+        (attack, defense)
     }
 
     pub fn make(&mut self, m: Move) {
         let (f, t) = (from_sq(m), to_sq(m));
         let p = self.sq[f];
         let cap = self.sq[t];
-        self.hist.push(Undo { mv: m, captured: cap, hash: self.hash, material: self.material });
+        self.hist.push(Undo {
+            mv: m,
+            captured: cap,
+            hash: self.hash,
+            material: self.material,
+            style: (self.style_attack, self.style_defense),
+        });
         self.sq[t] = p;
         self.sq[f] = 0;
         self.hash ^= zobrist(p, f) ^ zobrist(p, t) ^ ZOBRIST_SIDE;
@@ -315,10 +394,19 @@ impl Position {
             self.hash ^= zobrist(cap, t);
             self.material -= piece_value(cap, t);
         }
-        if p == KING {
-            self.kings[0] = t;
-        } else if p == -KING {
-            self.kings[1] = t;
+        if p.abs() == KING {
+            self.kings[side_index(p.signum())] = t;
+            (self.style_attack, self.style_defense) = self.compute_style();
+        } else {
+            let (a1, d1) = piece_style(p, t, self.kings);
+            let (a0, d0) = piece_style(p, f, self.kings);
+            self.style_attack += a1 - a0;
+            self.style_defense += d1 - d0;
+            if cap != 0 {
+                let (ac, dc) = piece_style(cap, t, self.kings);
+                self.style_attack -= ac;
+                self.style_defense -= dc;
+            }
         }
         self.turn = -self.turn;
     }
@@ -328,6 +416,7 @@ impl Position {
         self.turn = -self.turn;
         self.hash = u.hash;
         self.material = u.material;
+        (self.style_attack, self.style_defense) = u.style;
         if u.mv == NULL_MOVE {
             return;
         }
@@ -343,7 +432,13 @@ impl Position {
     }
 
     pub fn make_null(&mut self) {
-        self.hist.push(Undo { mv: NULL_MOVE, captured: 0, hash: self.hash, material: self.material });
+        self.hist.push(Undo {
+            mv: NULL_MOVE,
+            captured: 0,
+            hash: self.hash,
+            material: self.material,
+            style: (self.style_attack, self.style_defense),
+        });
         self.hash ^= ZOBRIST_SIDE;
         self.turn = -self.turn;
     }
@@ -536,37 +631,98 @@ impl Position {
         out
     }
 
-    pub fn is_repetition(&self) -> bool {
+    pub fn repeated_since(&self, prior: usize) -> Option<usize> {
         let n = self.hist.len();
+        let mut found = 0;
         let mut i = n;
         while i > 0 {
             i -= 1;
             let u = &self.hist[i];
             if u.captured != 0 || u.mv == NULL_MOVE {
-                return false;
+                return None;
             }
             if (n - i) % 2 == 0 && u.hash == self.hash {
+                found += 1;
+                if found == prior {
+                    return Some(i);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn repetition_verdict(&mut self, since: usize) -> RepVerdict {
+        let moves: Vec<Move> = self.hist[since..].iter().map(|u| u.mv).collect();
+        for _ in 0..moves.len() {
+            self.unmake();
+        }
+        let mut violating = [true, true];
+        let mut checked = [false, false];
+        let mut chased = [false, false];
+        for &m in &moves {
+            let mover = self.turn;
+            let idx = side_index(mover);
+            let before = self.chase_targets(mover);
+            self.make(m);
+            if self.in_check() {
+                checked[idx] = true;
+            } else if self.chase_targets(mover).iter().any(|t| !before.contains(t)) {
+                chased[idx] = true;
+            } else {
+                violating[idx] = false;
+            }
+        }
+        let kind = |idx: usize| match (checked[idx], chased[idx]) {
+            (true, true) => Violation::Mixed,
+            (true, false) => Violation::Check,
+            _ => Violation::Chase,
+        };
+        match violating {
+            [true, false] => RepVerdict::Loses { side: RED, kind: kind(0) },
+            [false, true] => RepVerdict::Loses { side: BLACK, kind: kind(1) },
+            _ => RepVerdict::Draw,
+        }
+    }
+
+    fn chase_targets(&mut self, attacker: i8) -> Vec<usize> {
+        let passed = self.turn != attacker;
+        if passed {
+            self.make_null();
+        }
+        let mut list = MoveList::new();
+        self.generate(&mut list, true);
+        let mut targets = Vec::new();
+        for &m in list.as_slice() {
+            let (f, t) = (from_sq(m), to_sq(m));
+            let (hunter, prey) = (self.sq[f].abs(), self.sq[t].abs());
+            if matches!(hunter, KING | PAWN) || matches!(prey, KING | PAWN) || targets.contains(&t) {
+                continue;
+            }
+            if !self.make_legal(m) {
+                continue;
+            }
+            let protected = self.can_capture_on(t);
+            self.unmake();
+            if !protected || chase_rank(prey) > chase_rank(hunter) {
+                targets.push(t);
+            }
+        }
+        if passed {
+            self.unmake();
+        }
+        targets
+    }
+
+    fn can_capture_on(&mut self, target: usize) -> bool {
+        let mut list = MoveList::new();
+        self.generate(&mut list, true);
+        for &m in list.as_slice() {
+            if to_sq(m) == target && self.make_legal(m) {
+                self.unmake();
                 return true;
             }
         }
         false
-    }
-
-    pub fn repetition_count(&self) -> usize {
-        let n = self.hist.len();
-        let mut count = 1;
-        let mut i = n;
-        while i > 0 {
-            i -= 1;
-            let u = &self.hist[i];
-            if u.captured != 0 {
-                break;
-            }
-            if (n - i) % 2 == 0 && u.hash == self.hash {
-                count += 1;
-            }
-        }
-        count
     }
 
     pub fn plies_since_capture(&self) -> usize {
@@ -619,6 +775,27 @@ mod tests {
     }
 
     #[test]
+    fn incremental_style_matches_full_recompute() {
+        let mut pos = Position::start();
+        let mut seed: u64 = 12345;
+        for _ in 0..400 {
+            let moves = pos.legal_moves();
+            if moves.is_empty() || pos.plies_since_capture() > 100 {
+                pos = Position::start();
+                continue;
+            }
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let m = moves[(seed >> 33) as usize % moves.len()];
+            let before = (pos.style_attack, pos.style_defense);
+            pos.make(m);
+            assert_eq!((pos.style_attack, pos.style_defense), pos.compute_style(), "after {m}");
+            pos.unmake();
+            assert_eq!((pos.style_attack, pos.style_defense), before);
+            pos.make(m);
+        }
+    }
+
+    #[test]
     fn flying_general_is_illegal() {
         let mut sq = [0i8; 90];
         sq[4] = -KING;
@@ -629,16 +806,59 @@ mod tests {
         assert!(moves.iter().all(|&m| !(from_sq(m) == 49 && col(to_sq(m)) != 4)));
     }
 
-    #[test]
-    fn repetition_is_counted() {
-        let mut pos = Position::start();
-        let shuffle = [mv(81, 72), mv(0, 9), mv(72, 81), mv(9, 0)];
-        for _ in 0..2 {
-            for &m in &shuffle {
-                pos.make(m);
+    fn play_cycle(pos: &mut Position, cycle: &[Move], times: usize) {
+        for _ in 0..times {
+            for &m in cycle {
+                assert!(pos.make_legal(m), "illegal {m}");
             }
         }
-        assert_eq!(pos.repetition_count(), 3);
-        assert!(pos.is_repetition());
+    }
+
+    fn kings_only() -> [i8; 90] {
+        let mut sq = [0i8; 90];
+        sq[4] = -KING;
+        sq[84] = KING;
+        sq
+    }
+
+    #[test]
+    fn idle_shuffling_is_a_draw() {
+        let mut pos = Position::start();
+        play_cycle(&mut pos, &[mv(81, 72), mv(0, 9), mv(72, 81), mv(9, 0)], 2);
+        let since = pos.repeated_since(2).expect("third occurrence");
+        assert_eq!(since, 0);
+        assert_eq!(pos.repetition_verdict(since), RepVerdict::Draw);
+        assert_eq!(pos.repeated_since(1), Some(4));
+    }
+
+    #[test]
+    fn verdict_leaves_position_untouched() {
+        let mut pos = Position::start();
+        play_cycle(&mut pos, &[mv(81, 72), mv(0, 9), mv(72, 81), mv(9, 0)], 2);
+        let (hash, sq, turn) = (pos.hash, pos.sq, pos.turn);
+        pos.repetition_verdict(0);
+        assert_eq!((pos.hash, pos.sq, pos.turn), (hash, sq, turn));
+    }
+
+    #[test]
+    fn perpetual_check_loses() {
+        let mut sq = kings_only();
+        sq[53] = ROOK;
+        let mut pos = Position::from_board(sq, RED);
+        pos.make(mv(53, 8));
+        play_cycle(&mut pos, &[mv(4, 13), mv(8, 17), mv(13, 4), mv(17, 8)], 2);
+        let since = pos.repeated_since(2).expect("third occurrence");
+        assert_eq!(pos.repetition_verdict(since), RepVerdict::Loses { side: RED, kind: Violation::Check });
+    }
+
+    #[test]
+    fn perpetual_chase_of_loose_piece_loses() {
+        let mut sq = kings_only();
+        sq[55] = ROOK;
+        sq[27] = -KNIGHT;
+        let mut pos = Position::from_board(sq, RED);
+        play_cycle(&mut pos, &[mv(55, 54), mv(27, 10), mv(54, 55), mv(10, 27)], 2);
+        let since = pos.repeated_since(2).expect("third occurrence");
+        assert_eq!(pos.repetition_verdict(since), RepVerdict::Loses { side: RED, kind: Violation::Chase });
     }
 }

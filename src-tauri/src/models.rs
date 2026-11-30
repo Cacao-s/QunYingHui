@@ -18,6 +18,9 @@ pub struct GameRow {
     pub opponent_id: String,
     pub player_color: i8,
     pub moves: Vec<u16>,
+    pub undo_count: i64,
+    pub mood: i64,
+    pub seat: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -36,7 +39,10 @@ pub struct GameRecord {
     pub result: String,
     pub reason: String,
     pub plies: usize,
+    pub undo_count: i64,
+    pub seat: Option<String>,
     pub ended_at: String,
+    pub delta: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -48,6 +54,7 @@ pub struct MoveView {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AiInfo {
+    pub book: bool,
     pub depth: i32,
     pub score: i32,
     pub nodes: u64,
@@ -67,19 +74,39 @@ pub struct GameView {
     pub result: Option<String>,
     pub reason: Option<String>,
     pub ai_turn: bool,
+    pub seat: Option<String>,
+    pub can_undo: bool,
+    pub undo_count: i64,
     pub ai: Option<AiInfo>,
+    pub line: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReplayView {
+    pub id: i64,
+    pub opponent_id: String,
+    pub seat: Option<String>,
+    pub player_color: i8,
+    pub result: String,
+    pub reason: String,
+    pub ended_at: String,
+    pub moves: Vec<MoveView>,
+    pub boards: Vec<Vec<i8>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Bootstrap {
     pub users: Vec<UserView>,
     pub user: Option<UserView>,
-    pub personas: &'static [Persona],
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Session {
     pub user: UserView,
+    pub opponent_id: String,
+    pub seat: Option<String>,
+    pub opponents: Vec<Persona>,
+    pub ongoing: Vec<String>,
     pub game: Option<GameView>,
     pub tallies: Vec<Tally>,
     pub recent: Vec<GameRecord>,

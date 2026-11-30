@@ -1,9 +1,11 @@
+mod ai;
 mod commands;
 mod db;
 mod engine;
 mod game;
 mod models;
 mod persona;
+mod ranking;
 mod store;
 
 use std::path::PathBuf;
@@ -42,9 +44,18 @@ pub fn run() {
             commands::login,
             commands::logout,
             commands::session,
+            commands::chronicle,
+            commands::select_opponent,
+            commands::select_seat,
+            commands::game_replay,
+            commands::branch_from,
+            commands::create_opponent,
+            commands::delete_opponent,
             commands::start_game,
             commands::play_move,
             commands::ai_move,
+            commands::seat_move,
+            commands::undo_move,
             commands::resign,
         ])
         .run(tauri::generate_context!())

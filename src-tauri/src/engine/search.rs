@@ -14,11 +14,18 @@ const UPPER: u8 = 3;
 
 const ORDER_VALUE: [i32; 8] = [0, 10000, 120, 120, 400, 900, 450, 80];
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct Style {
     pub attack: i32,
     pub defense: i32,
     pub contempt: i32,
+    pub quiesce: bool,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self { attack: 0, defense: 0, contempt: 0, quiesce: true }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -49,52 +56,6 @@ pub struct Searcher {
     root_best: Move,
     root_side: i8,
     style: Style,
-}
-
-pub fn style_terms(pos: &Position, style: Style) -> i32 {
-    let (red_attack, red_defense) = side_terms(pos, RED);
-    let (black_attack, black_defense) = side_terms(pos, BLACK);
-    ((red_attack - black_attack) * style.attack + (red_defense - black_defense) * style.defense) / 100
-}
-
-fn side_terms(pos: &Position, side: i8) -> (i32, i32) {
-    let enemy_king = pos.kings[side_index(-side)];
-    let own_king = pos.kings[side_index(side)];
-    let (ekr, ekc) = (row(enemy_king), col(enemy_king));
-    let (okr, okc) = (row(own_king), col(own_king));
-    let mut attack = 0;
-    let mut defense = 0;
-    for s in 0..90 {
-        let p = pos.sq[s];
-        if p == 0 {
-            continue;
-        }
-        let (r, c) = (row(s), col(s));
-        let kind = p.abs();
-        if (p > 0) == (side > 0) {
-            match kind {
-                ADVISOR => defense += 14,
-                BISHOP => defense += 10,
-                ROOK | KNIGHT | CANNON | PAWN if crossed_river(r, side) => {
-                    let distance = (r - ekr).abs() + (c - ekc).abs();
-                    let weight = match kind {
-                        KNIGHT => 4,
-                        ROOK | CANNON => 3,
-                        _ => 2,
-                    };
-                    attack += (9 - distance).max(0) * weight;
-                }
-                _ => {}
-            }
-        } else if matches!(kind, ROOK | KNIGHT | CANNON | PAWN) && (r - okr).abs() <= 2 && (c - okc).abs() <= 2 {
-            defense -= 12;
-        }
-    }
-    let home = if side == RED { 85 } else { 4 };
-    if own_king == home {
-        defense += 8;
-    }
-    (attack, defense)
 }
 
 fn score_to_tt(score: i32, ply: usize) -> i32 {
@@ -172,11 +133,53 @@ impl Searcher {
         SearchResult { mv: Some(best), score, depth: depth_done, nodes: self.nodes }
     }
 
+    pub fn nodes(&self) -> u64 {
+        self.nodes
+    }
+
+    pub fn rank_root(&mut self, pos: &mut Position, style: Style, time: Duration, max_depth: i32) -> (Vec<(Move, i32)>, i32) {
+        let start = Instant::now();
+        self.style = style;
+        self.root_side = pos.turn;
+        self.nodes = 0;
+        self.stopped = false;
+        self.deadline = start + time;
+        self.killers = [[0; 2]; MAX_PLY];
+
+        let mut ranked: Vec<(Move, i32)> = pos.legal_moves().into_iter().map(|m| (m, 0)).collect();
+        let mut depth_done = 0;
+        for depth in 1..=max_depth {
+            let mut scored = Vec::with_capacity(ranked.len());
+            for &(m, _) in &ranked {
+                pos.make(m);
+                let s = -self.search(pos, depth - 1, -INF, INF, 1, true);
+                pos.unmake();
+                if self.stopped {
+                    break;
+                }
+                scored.push((m, s));
+            }
+            if self.stopped && depth > 1 {
+                break;
+            }
+            if scored.len() == ranked.len() || depth == 1 {
+                for &(m, _) in &ranked[scored.len()..] {
+                    scored.push((m, -INF));
+                }
+                scored.sort_by(|a, b| b.1.cmp(&a.1));
+                ranked = scored;
+                depth_done = depth;
+            }
+            if self.stopped || start.elapsed() >= time / 2 {
+                break;
+            }
+        }
+        (ranked, depth_done)
+    }
+
     fn evaluate(&self, pos: &Position) -> i32 {
         let mut score = pos.material;
-        if self.style.attack != 0 || self.style.defense != 0 {
-            score += style_terms(pos, self.style);
-        }
+        score += (pos.style_attack * self.style.attack + pos.style_defense * self.style.defense) / 100;
         score * pos.turn as i32 + TEMPO
     }
 
@@ -220,8 +223,12 @@ impl Searcher {
         }
         let root = ply == 0;
         if !root {
-            if pos.is_repetition() {
-                return self.draw_score(pos);
+            if let Some(since) = pos.repeated_since(1) {
+                return match pos.repetition_verdict(since) {
+                    RepVerdict::Draw => self.draw_score(pos),
+                    RepVerdict::Loses { side, .. } if side == pos.turn => -MATE + ply as i32,
+                    RepVerdict::Loses { .. } => MATE - ply as i32,
+                };
             }
             let mate_alpha = alpha.max(-MATE + ply as i32);
             let mate_beta = beta.min(MATE - ply as i32 - 1);
@@ -237,7 +244,7 @@ impl Searcher {
             depth += 1;
         }
         if depth <= 0 {
-            return self.quiesce(pos, alpha, beta, ply);
+            return if self.style.quiesce { self.quiesce(pos, alpha, beta, ply) } else { self.evaluate(pos) };
         }
 
         let pv_node = beta - alpha > 1;
@@ -456,6 +463,23 @@ mod tests {
     }
 
     #[test]
+    fn ranking_puts_the_free_rook_first() {
+        let mut sq = [0i8; 90];
+        sq[4] = -KING;
+        sq[13] = -ADVISOR;
+        sq[85] = KING;
+        sq[81] = ROOK;
+        sq[36] = -ROOK;
+        let mut pos = Position::from_board(sq, RED);
+        let mut searcher = Searcher::new(16);
+        let (ranked, depth) = searcher.rank_root(&mut pos, Style::default(), Duration::from_millis(200), 6);
+        assert!(depth >= 1);
+        assert_eq!(ranked[0].0, mv(81, 36));
+        assert_eq!(ranked.len(), pos.legal_moves().len());
+        assert!(ranked.windows(2).all(|w| w[0].1 >= w[1].1));
+    }
+
+    #[test]
     fn grabs_a_free_rook() {
         let mut sq = [0i8; 90];
         sq[4] = -KING;
@@ -471,7 +495,7 @@ mod tests {
     #[test]
     #[ignore]
     fn report_cao_cao_strength() {
-        let hero = crate::persona::find("cao-cao").unwrap();
+        let hero = crate::persona::builtin_by_id("cao-cao").unwrap();
         let mut pos = Position::start();
         let mut searcher = Searcher::new(20);
         let result = searcher.think(&mut pos, hero.style(), hero.think_time(), 64);

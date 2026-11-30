@@ -47,12 +47,44 @@
 
   <section id="game-view" class="game-view" hidden>
     <header class="topbar">
-      <span class="brand">群英會</span>
-      <span class="me">棋手 <b id="me-name"></b></span>
-      <button id="switch-user">切換棋手</button>
+      <button type="button" id="open-menu" class="menu-button" aria-controls="opponent-menu" aria-expanded="false">☰ 對手：<b id="menu-current"></b></button>
+      <button type="button" id="open-account" class="menu-button account-button" aria-controls="account-menu" aria-expanded="false">棋手：<b id="me-name"></b> ▾</button>
     </header>
 
     <main class="game">
+      <div id="menu-backdrop" class="menu-backdrop" hidden></div>
+      <nav id="opponent-menu" class="sidebar" aria-label="對手" hidden>
+        <div class="card-head">
+          <h3>對手</h3>
+          <button type="button" id="open-custom" class="mini">＋ 自創</button>
+          <button type="button" id="close-menu" class="mini" aria-label="關閉選單">✕</button>
+        </div>
+        <ul id="opponent-list" class="picker"></ul>
+      </nav>
+
+      <nav id="account-menu" class="sidebar right" aria-label="棋手" hidden>
+        <div class="card-head">
+          <h3>棋手</h3>
+          <button type="button" id="close-account" class="mini" aria-label="關閉選單">✕</button>
+        </div>
+        <ul id="account-list" class="picker"></ul>
+        <form id="account-unlock" class="unlock" hidden>
+          <label>
+            <span id="account-unlock-label">密碼</span>
+            <input id="account-password" type="password" autocomplete="current-password">
+          </label>
+          <div class="row">
+            <button type="submit" class="primary">切換</button>
+            <button type="button" id="account-unlock-cancel">取消</button>
+          </div>
+          <p class="error" id="account-error"></p>
+        </form>
+        <h4 class="menu-section">誰來下</h4>
+        <p class="muted small">選 AI 代下：按「下一步」一步一步看；不算進戰績。</p>
+        <ul id="seat-list" class="picker"></ul>
+        <button type="button" id="to-login" class="mini wide">登入畫面／新增棋手</button>
+      </nav>
+
       <div class="board-wrap">
         <svg id="board" viewBox="0 0 560 620" role="img" aria-label="象棋棋盤"></svg>
       </div>
@@ -64,6 +96,34 @@
           <p id="status" class="status"></p>
           <p id="ai-info" class="muted small"></p>
           <div id="actions" class="row"></div>
+        </section>
+
+        <section class="card" id="custom-card" hidden>
+          <h3>自創對手</h3>
+          <form id="custom-form" class="custom-form">
+            <label>
+              <span>名號</span>
+              <input name="name" maxlength="12" required placeholder="例如：小喬">
+            </label>
+            <fieldset>
+              <legend>強度</legend>
+              <label class="slider"><span>算</span><input type="range" id="c-calc" name="calc" min="1" max="5" value="3"><output for="c-calc"></output></label>
+              <label class="slider"><span>穩</span><input type="range" id="c-steady" name="steady" min="1" max="5" value="3"><output for="c-steady"></output></label>
+            </fieldset>
+            <fieldset>
+              <legend>棋風</legend>
+              <label class="slider"><span>攻</span><input type="range" id="c-attack" name="attack" min="1" max="5" value="3"><output for="c-attack"></output></label>
+              <label class="slider"><span>守</span><input type="range" id="c-defense" name="defense" min="1" max="5" value="3"><output for="c-defense"></output></label>
+              <label class="slider"><span>和</span><input type="range" id="c-draw" name="draw" min="-2" max="2" value="0"><output for="c-draw"></output></label>
+            </fieldset>
+            <label class="check"><input type="checkbox" name="resign"> 落後很多時會投降</label>
+            <p class="muted small">算：想得多深。穩：越高越少失誤。攻、守：下法傾向。和：願不願意和棋。</p>
+            <div class="row">
+              <button type="submit" class="primary">建立</button>
+              <button type="button" id="custom-cancel">取消</button>
+            </div>
+            <p class="error" id="custom-error"></p>
+          </form>
         </section>
 
         <section class="card">

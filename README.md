@@ -10,6 +10,7 @@ QunYingHui (群英會) is a Chinese chess (Xiangqi) game where every AI opponent
 - 重開程式自動以上次的棋手登入，不必再輸入密碼
 - 可以切換棋手，每位棋手各自保留戰績與最近對局
 - 對局中途關掉程式，下次打開會接著下
+- 規格與規劃文件在 `docs/`（連到 dev_docs 的 `qunyinghui` 資料夾，由 dev_docs 的 `bootstrap.sh` 建立）
 - 目前的對手：曹操（算 5、攻 5、守 5）
 
 ## 技術
@@ -19,11 +20,12 @@ QunYingHui (群英會) is a Chinese chess (Xiangqi) game where every AI opponent
 - 密碼用 Argon2 雜湊，不存明碼
 - AI 引擎用 Rust 自己寫：negamax、alpha-beta、PVS、iterative deepening、置換表、quiescence、null move、LMR，再加上依人物「攻／守」權重調整的評估函數。開局 3 秒約能算到 11～12 層
 
-## 規則上的簡化
+## 規則
 
-- 同一局面重複三次判和，還沒實作長將、長捉判負
+- 同一局面重複三次：一方長將、長捉（或一將一捉）判負，否則判和
 - 六十回合（120 步）沒有吃子判和
-- 沒有開局庫，也不能悔棋
+- 內建開局庫（10 條常見布局），AI 依人物的攻、守挑布局，每盤會變化
+- 可以悔棋，一次退回自己的上一步和 AI 的回應，戰績會記悔棋次數
 
 ## Windows 開發
 
