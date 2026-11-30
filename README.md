@@ -42,32 +42,40 @@ QunYingHui (群英會) is a Chinese chess (Xiangqi) game where every AI opponent
 - 六十回合（120 步）沒有吃子判和
 - 內建開局庫（10 條常見布局），AI 依人物攻守挑布局，每盤會變化
 
-## Windows 開發
+## 開發
 
-環境需求與 WorkLog 相同：Visual Studio Build Tools（C++ 桌面開發）、Rust（`stable-msvc`）、`cargo install tauri-cli --version "^2"`。
+環境需求：Rust（Windows 用 `stable-msvc`，另需 Visual Studio Build Tools 的 C++ 桌面開發）。Windows 沒有 make，用同名指令的 `make.ps1`；第一次先在 PowerShell 執行 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。
 
-```
-cd src-tauri
-cargo tauri dev            # 開發
-cargo test --release       # 測試（含 perft 走法驗證，要 release 才快）
-cargo tauri build          # 產生 src-tauri/target/release/qunyinghui.exe
-```
+| macOS | Windows（PowerShell） | 做什麼 |
+|---|---|---|
+| `make setup` | `.\make.ps1 setup` | 裝 Tauri CLI、啟用 pre-push hook（push 前跑 lint） |
+| `make run` | `.\make.ps1 run` | 開發 |
+| `make test` | `.\make.ps1 test` | 測試（含 perft 走法驗證，用 release 編譯才快） |
+| `make check` | `.\make.ps1 check` | lint（rustfmt、clippy）＋測試，push 或打 tag 前跑 |
+| `make` | `.\make.ps1` | 列出所有指令 |
 
 ## 發布（GitHub Actions）
 
 - 推到 `main` 或開 PR：`ci.yml` 在 Windows 上跑全部測試
-- 推 `v` 開頭的 tag：`release.yml` 同時建兩個平台，都成功才建立 GitHub Release
-  - Windows：確認 tag 跟 `tauri.conf.json`、`Cargo.toml` 的版本一致 → 跑測試 → 建置 `QunYingHui-vX.Y.Z-windows-x64.exe`
-  - macOS：建 Apple 晶片＋Intel 通用的 `QunYingHui-vX.Y.Z-macos-universal.dmg`
-- 發新版的步驟：先把 `src-tauri/tauri.conf.json` 與 `src-tauri/Cargo.toml` 的版本改成新版號並 commit，再
+- 推 `v` 開頭的 tag：`release.yml` 先確認 tag 跟 `tauri.conf.json`、`Cargo.toml` 的版本一致並跑測試，通過後建立 GitHub Release，兩個平台各自建好就各自上傳
+  - Windows：`QunYingHui-X.Y.Z-windows-x64.exe`
+  - macOS：Apple 晶片＋Intel 通用的 `QunYingHui-X.Y.Z-macos-universal.zip`
+  - 某個平台失敗時，修好後把 tag 移到新 commit 再推一次，只會重建還沒上傳的平台
+- 發新版的步驟（Windows 把 `make` 換成 `.\make.ps1`、`VERSION=` 換成 `-Version `）：
 
 ```
+make bump VERSION=0.2.0    # 同時改 tauri.conf.json 與 Cargo.toml
+make check
+git commit -am "chore: v0.2.0"
 git tag v0.2.0
-git push origin v0.2.0
+git push origin main
+git push origin refs/tags/v0.2.0
 ```
 
-- Windows：exe 是單一檔案、免安裝；資料庫 `qunyinghui.db` 建在 exe 同一個資料夾
-- macOS：打開 dmg、把 QunYingHui 拖進「應用程式」。App 沒有 Apple 簽章，第一次要在 Finder 對它按右鍵 →「打開」；資料庫在 `~/Library/Application Support/com.adaruru.qunyinghui/`
+兩個平台都免安裝：
+
+- Windows：exe 是單一檔案，直接執行；資料庫 `qunyinghui.db` 建在 exe 同一個資料夾
+- macOS：解壓縮 zip 得到 QunYingHui.app，可以直接打開，也可以拖進「應用程式」。App 沒有 Apple 簽章，第一次要在 Finder 對它按右鍵 →「打開」；資料庫在 `~/Library/Application Support/com.zeyanlin.qunyinghui/`
 - iOS 的自動發布以後再做
 
 ## iOS（要在 macOS 上做）

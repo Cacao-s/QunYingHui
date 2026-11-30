@@ -1,93 +1,148 @@
 name: Release
 
+# Built from project-conventions assets/release-tauri.yml: every asset is portable
+# (nothing to install), the release is published up front, and each platform uploads
+# as soon as its own build finishes. After a fix, move the tag and push it again:
+# only the platforms whose asset is still missing build.
+
 on:
   push:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
+
+# Queue runs for the same tag: each run plans from what the previous one uploaded.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  APP: QunYingHui
 
 jobs:
-  windows:
+  # The regression gate: nothing is published unless every test passes.
+  test:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: src-tauri
-        shell: bash
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
+      - uses: actions/checkout@v7
 
       - name: Tag must match the app version
+        shell: bash
         run: |
           tag="${GITHUB_REF_NAME#v}"
-          app=$(sed -nE 's/^\s*"version": "([^"]+)".*/\1/p' tauri.conf.json | head -1)
-          crate=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -1)
+          app=$(sed -nE 's/^\s*"version": "([^"]+)".*/\1/p' src-tauri/tauri.conf.json | head -1)
+          crate=$(sed -nE 's/^version = "([^"]+)"/\1/p' src-tauri/Cargo.toml | head -1)
           echo "tag=$tag tauri.conf.json=$app Cargo.toml=$crate"
           [ "$tag" = "$app" ] && [ "$tag" = "$crate" ] || { echo "::error::tag v$tag does not match tauri.conf.json ($app) / Cargo.toml ($crate)"; exit 1; }
 
-      - name: Test
-        run: cargo test --release
-
-      - name: Build
-        run: cargo build --release --features tauri/custom-protocol
-
-      - name: Package
-        run: |
-          mkdir -p dist
-          cp target/release/qunyinghui.exe "dist/QunYingHui-${GITHUB_REF_NAME}-windows-x64.exe"
-
-      - uses: actions/upload-artifact@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
         with:
-          name: windows
-          path: src-tauri/dist/*
+          workspaces: src-tauri
+          save-if: false
+      - name: Test
+        run: ./make.ps1 test
 
-  macos:
-    runs-on: macos-latest
+  plan:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # --verify-tag reads the local tag.
+      - uses: actions/checkout@v7
+
+      # Deleting a tag turns its release back into a draft, which the tags endpoint
+      # cannot see, so look the release up in the full list (drafts included).
+      - name: Create or reopen the release
+        run: |
+          ids="$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+            --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id")"
+          id="${ids%%$'\n'*}"
+          if [ -z "$id" ]; then
+            pre=()
+            [[ "$GITHUB_REF_NAME" == *-* ]] && pre=(--prerelease)
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes "${pre[@]}"
+          else
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false --silent
+          fi
+
+      # A platform is done once its asset is in the release; build only the rest.
+      # `asset` is the part of the file name after "<App>-<version>-".
+      - name: Plan the platforms still missing
+        id: plan
+        run: |
+          cat > platforms.json <<'EOF'
+          [
+            {"os": "windows-latest", "label": "Windows-x64", "asset": "windows-x64.exe",
+             "rust-targets": "", "tauri-args": "--no-bundle",
+             "output": "target/release/qunyinghui.exe"},
+            {"os": "macos-latest", "label": "macOS-universal", "asset": "macos-universal.zip",
+             "rust-targets": "aarch64-apple-darwin,x86_64-apple-darwin",
+             "tauri-args": "--target universal-apple-darwin --bundles app",
+             "output": "target/universal-apple-darwin/release/bundle/macos/*.app"}
+          ]
+          EOF
+          prefix="$APP-${GITHUB_REF_NAME#v}-"
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' > uploaded.txt
+          sed 's/^/already uploaded: /' uploaded.txt
+          matrix="$(jq -c --arg prefix "$prefix" --rawfile up uploaded.txt \
+            '($up | split("\n")) as $done
+             | [.[] | select(($prefix + .asset) as $n | ($done | any(. == $n)) | not)]' platforms.json)"
+          echo "to build: $(jq -r 'map(.label) | join(", ")' <<<"$matrix")"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.label }})
+    needs: plan
+    # An empty matrix is an error, not a no-op.
+    if: needs.plan.outputs.matrix != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     defaults:
       run:
         working-directory: src-tauri
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ matrix.rust-targets }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          save-if: false
 
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
 
-      - name: Build universal app and dmg
-        run: cargo tauri build --target universal-apple-darwin --bundles app,dmg --config '{"bundle":{"active":true}}'
+      # Shipping profile as written in Cargo.toml (LTO on); only local builds turn it off.
+      - name: Build
+        run: cargo tauri build ${{ matrix.tauri-args }}
 
-      - name: Package
+      # .app goes through ditto: zip drops the signature and extended attributes.
+      - name: Package and upload
         run: |
-          mkdir -p dist
-          dmg=$(ls target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -1)
-          cp "$dmg" "dist/QunYingHui-${GITHUB_REF_NAME}-macos-universal.dmg"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos
-          path: src-tauri/dist/*
-
-  publish:
-    needs: [windows, macos]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - run: ls -la dist
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          generate_release_notes: true
+          name="$APP-${GITHUB_REF_NAME#v}-${{ matrix.asset }}"
+          set -- ${{ matrix.output }}
+          [ -e "$1" ] || { echo "::error::no build output at ${{ matrix.output }}"; exit 1; }
+          case "$1" in
+            *.app) ditto -c -k --keepParent "$1" "$name" ;;
+            *) cp "$1" "$name" ;;
+          esac
+          gh release upload "$GITHUB_REF_NAME" "$name" --clobber
