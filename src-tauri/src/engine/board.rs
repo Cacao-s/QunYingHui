@@ -869,6 +869,18 @@ mod tests {
     }
 
     #[test]
+    fn alternating_check_and_chase_loses() {
+        let mut sq = kings_only();
+        sq[53] = ROOK;
+        sq[36] = -KNIGHT;
+        let mut pos = Position::from_board(sq, RED);
+        pos.make(mv(53, 8));
+        play_cycle(&mut pos, &[mv(4, 13), mv(8, 44), mv(13, 4), mv(44, 8)], 2);
+        let since = pos.repeated_since(2).expect("third occurrence");
+        assert_eq!(pos.repetition_verdict(since), RepVerdict::Loses { side: RED, kind: Violation::Mixed });
+    }
+
+    #[test]
     fn perpetual_chase_of_loose_piece_loses() {
         let mut sq = kings_only();
         sq[55] = ROOK;
