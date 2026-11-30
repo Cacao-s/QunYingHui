@@ -213,6 +213,8 @@ label { display: grid; gap: 4px; }
   padding: calc(16px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 16px 12px; }
 .menu-section { margin: 12px 0 0; font-size: 13px; color: var(--muted); letter-spacing: 0.1em; }
 button.wide { width: 100%; margin-top: 12px; }
+.seat-toggle { margin-top: 20px; }
+#seat-panel { display: grid; gap: 6px; margin-top: 8px; }
 .account-button { margin-left: auto; }
 .chronicle {
   position: fixed;

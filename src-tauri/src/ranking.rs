@@ -102,7 +102,7 @@ fn is_decisive(reason: &str) -> bool {
 
 pub fn unranked_reason(game: &store::FinishedGame) -> Option<&'static str> {
     if game.seat.is_some() {
-        Some("AI 代下")
+        Some("點將出陣")
     } else if game.undo_count > 0 {
         Some("悔棋")
     } else if !game.ranked {
@@ -287,7 +287,7 @@ mod tests {
         let c = compute(&conn).unwrap();
         assert_eq!(c.unranked[&undone], "悔棋");
         assert_eq!(c.unranked[&branched], "中途重下");
-        assert_eq!(c.unranked[&seated], "AI 代下");
+        assert_eq!(c.unranked[&seated], "點將出陣");
         assert!(c.game_deltas.is_empty());
         let cao = c.entries.iter().find(|e| e.id == "cao-cao").unwrap();
         assert_eq!((cao.wins, cao.losses), (0, 0));

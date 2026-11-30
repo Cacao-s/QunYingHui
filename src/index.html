@@ -79,12 +79,14 @@
           </div>
           <p class="error" id="account-error"></p>
         </form>
-        <h4 class="menu-section">誰來下</h4>
-        <p class="muted small">選 AI 代下：按「下一步」一步一步看；不算進戰績。</p>
-        <ul id="seat-list" class="picker"></ul>
         <button type="button" id="open-chronicle" class="mini wide" aria-controls="chronicle" aria-expanded="false">竹帛錄（積分榜）</button>
         <button type="button" id="reset-heroes" class="mini wide">還原所有 AI 分數</button>
         <button type="button" id="to-login" class="mini wide">登入畫面／新增棋手</button>
+        <button type="button" id="toggle-seats" class="mini wide seat-toggle" aria-controls="seat-panel" aria-expanded="false">點將出陣 ▾ <span id="seat-current" class="muted"></span></button>
+        <div id="seat-panel" hidden>
+          <p class="muted small">選一位將領替你出陣：按「下一步」一步一步看；不算進戰績。</p>
+          <ul id="seat-list" class="picker"></ul>
+        </div>
       </nav>
 
       <div class="board-wrap">
@@ -149,7 +151,7 @@
           <h2 id="chronicle-title">竹帛錄</h2>
           <button type="button" id="close-chronicle" class="mini" aria-label="關閉">✕</button>
         </div>
-        <p class="muted small">「垂功名於竹帛」──《後漢書·鄧禹傳》。所有棋手與人物的積分：贏強者加得多、贏弱者加得少；輸了會扣分。人物不論當對手或代下都算同一人，自己打自己不計。</p>
+        <p class="muted small">「垂功名於竹帛」──《後漢書·鄧禹傳》。所有棋手與人物的積分：贏強者加得多、贏弱者加得少；輸了會扣分。人物不論當對手或出陣都算同一人，自己打自己不計。</p>
         <div class="chronicle-scroll">
           <table class="chronicle-table">
             <thead><tr><th>名次</th><th>名號</th><th class="num">積分</th><th class="num">勝</th><th class="num">負</th><th class="num">和</th></tr></thead>

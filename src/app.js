@@ -445,6 +445,7 @@ $('open-account').addEventListener('click', async () => {
   }
   state.accountUnlock = null;
   renderAccount();
+  setSeatPanel(false);
   setMenu('account');
 });
 
@@ -468,9 +469,10 @@ function renderAccount() {
     ),
   );
   $('seat-list').replaceChildren(
-    seatItem(null, '自己下', `${state.session ? state.session.user.name : ''}親自在棋盤上走子`),
-    ...opponents().map((p) => seatItem(p.id, `${p.name}代下`, `算${p.calc} 穩${5 - p.blunder} · 攻${p.attack} 守${p.defense}`)),
+    seatItem(null, '親自出陣', `${state.session ? state.session.user.name : ''}親自在棋盤上走子`),
+    ...opponents().map((p) => seatItem(p.id, `${p.name}出陣`, `算${p.calc} 穩${5 - p.blunder} · 攻${p.attack} 守${p.defense}`)),
   );
+  $('seat-current').textContent = `（${seat ? `${persona(seat).name}出陣` : '親自出陣'}）`;
   const unlock = state.accountUnlock;
   $('account-unlock').hidden = !unlock;
   if (unlock) $('account-unlock-label').textContent = `「${unlock.name}」的密碼`;
@@ -509,7 +511,18 @@ $('account-unlock-cancel').addEventListener('click', () => {
   renderAccount();
 });
 
+function setSeatPanel(open) {
+  $('seat-panel').hidden = !open;
+  $('toggle-seats').setAttribute('aria-expanded', String(open));
+}
+
+$('toggle-seats').addEventListener('click', () => {
+  setSeatPanel($('seat-panel').hidden);
+  if (!$('seat-panel').hidden) $('seat-panel').scrollIntoView({ block: 'nearest' });
+});
+
 async function chooseSeat(id) {
+  setSeatPanel(false);
   setMenu(false);
   if (state.session && state.session.seat === id) return;
   try {
@@ -647,7 +660,7 @@ function currentHero() {
 function renderSidebar() {
   if (!state.session) return;
   $('menu-current').textContent = persona(currentId()).name;
-  $('me-name').textContent = state.session.user.name + (seatMode() ? `（${seatName()}代下）` : '');
+  $('me-name').textContent = state.session.user.name + (seatMode() ? `（${seatName()}出陣）` : '');
   const ongoing = new Set(state.session.ongoing);
   const items = opponents().map((hero) => {
     const t = tally(hero.id);
@@ -748,7 +761,7 @@ function renderStatus() {
   }
   if (!game) {
     status.textContent = seatMode()
-      ? `${seatName()}代${state.session.user.name}上陣，選先後手。`
+      ? `${seatName()}替${state.session.user.name}出陣，選先後手。`
       : `${seatName()}選好先後手，向${hero.name}挑戰。`;
   } else if (game.finished) {
     const ours = seatMode() ? `${seatName()}（我方）` : seatName();
@@ -888,7 +901,7 @@ function renderRecord() {
             onclick: () => openReplay(g.id),
           },
             el('span', { class: `badge ${g.result}` }, RESULT_TEXT[g.result]),
-            ` ${g.seat ? `${persona(g.seat).name}代下 對 ` : ''}${persona(g.opponent_id).name} · ${g.player_color === 1 ? '執紅' : '執黑'} · ${g.reason} · ${Math.ceil(g.plies / 2)} 回合${g.undo_count ? ` · 悔棋 ${g.undo_count} 次` : ''}`,
+            ` ${g.seat ? `${persona(g.seat).name}出陣 對 ` : ''}${persona(g.opponent_id).name} · ${g.player_color === 1 ? '執紅' : '執黑'} · ${g.reason} · ${Math.ceil(g.plies / 2)} 回合${g.undo_count ? ` · 悔棋 ${g.undo_count} 次` : ''}`,
             g.delta != null ? el('span', { class: `delta ${g.delta >= 0 ? 'up' : 'down'}` }, ` ${g.delta >= 0 ? '+' : '−'}${Math.abs(g.delta)}`) : null,
             g.unranked ? el('span', { class: 'unranked' }, ` 不計分（${g.unranked}）`) : null,
             el('small', { class: 'muted' }, ` ${g.ended_at.slice(5, 16)}`),

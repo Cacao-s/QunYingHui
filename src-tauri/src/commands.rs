@@ -360,7 +360,7 @@ pub fn play_move(state: State<AppState>, from: usize, to: usize) -> Res<GameView
     let user = require_user(&conn)?;
     let mut row = require_game(&conn, user.id)?;
     if row.seat.is_some() {
-        return Err("目前由 AI 代下，請按「下一步」".into());
+        return Err("目前是點將出陣，請按「下一步」".into());
     }
     let mut pos = game::replay(&row.handicap, &row.moves)?;
     if pos.turn != row.player_color {
@@ -402,7 +402,7 @@ fn ai_step(state: &State<AppState>, for_seat: bool) -> Res<GameView> {
         let pos = game::replay(&row.handicap, &row.moves)?;
         let rival = opponent(&conn, user.id, &row.opponent_id)?;
         let hero = if for_seat {
-            let seat = row.seat.as_deref().ok_or_else(|| "目前不是 AI 代下".to_string())?;
+            let seat = row.seat.as_deref().ok_or_else(|| "目前不是點將出陣".to_string())?;
             opponent(&conn, user.id, seat)?
         } else {
             rival.clone()
