@@ -14,6 +14,7 @@ const API = {
   login: (userId, password) => invoke('login', { userId, password: password || null }),
   logout: () => invoke('logout'),
   session: () => invoke('session'),
+  chronicle: () => invoke('chronicle'),
   selectOpponent: (opponentId) => invoke('select_opponent', { opponentId }),
   selectSeat: (seat) => invoke('select_seat', { seat }),
   seatMove: () => invoke('seat_move'),

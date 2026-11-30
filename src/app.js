@@ -320,11 +320,50 @@ async function undoMove() {
 function setMenu(which) {
   const opponent = which === 'opponent';
   const account = which === 'account';
+  const chronicle = which === 'chronicle';
   $('opponent-menu').hidden = !opponent;
   $('account-menu').hidden = !account;
-  $('menu-backdrop').hidden = !(opponent || account);
+  $('chronicle').hidden = !chronicle;
+  $('menu-backdrop').hidden = !(opponent || account || chronicle);
   $('open-menu').setAttribute('aria-expanded', String(opponent));
   $('open-account').setAttribute('aria-expanded', String(account));
+  $('open-chronicle').setAttribute('aria-expanded', String(chronicle));
+}
+
+$('open-chronicle').addEventListener('click', async () => {
+  if (!$('chronicle').hidden) {
+    setMenu(false);
+    return;
+  }
+  try {
+    renderChronicle(await API.chronicle());
+    setMenu('chronicle');
+  } catch (error) {
+    toast(error);
+  }
+});
+$('close-chronicle').addEventListener('click', () => setMenu(false));
+
+function renderChronicle(entries) {
+  const me = state.session ? `user:${state.session.user.id}` : null;
+  const seat = state.session ? state.session.seat : null;
+  const rows = entries.map((entry, index) => {
+    const mine = entry.id === me || entry.id === seat;
+    const games = entry.wins + entry.losses + entry.draws;
+    return el('tr', { class: mine ? 'mine' : '' },
+      el('td', { class: 'num' }, index + 1),
+      el('td', {},
+        el('b', {}, entry.name),
+        el('span', { class: `tag ${entry.account ? 'account' : 'figure'}` }, entry.account ? '棋手' : '人物'),
+        games === 0 ? el('small', { class: 'muted' }, ' 未出戰') : null,
+      ),
+      el('td', { class: 'num rating' }, entry.rating),
+      el('td', { class: 'num' }, entry.wins),
+      el('td', { class: 'num' }, entry.losses),
+      el('td', { class: 'num' }, entry.draws),
+    );
+  });
+  $('chronicle-body').replaceChildren(...rows);
 }
 
 $('open-menu').addEventListener('click', () => setMenu($('opponent-menu').hidden ? 'opponent' : null));
@@ -729,6 +768,7 @@ function renderRecord() {
           },
             el('span', { class: `badge ${g.result}` }, RESULT_TEXT[g.result]),
             ` ${g.seat ? `${persona(g.seat).name}代下 對 ` : ''}${persona(g.opponent_id).name} · ${g.player_color === 1 ? '執紅' : '執黑'} · ${g.reason} · ${Math.ceil(g.plies / 2)} 回合${g.undo_count ? ` · 悔棋 ${g.undo_count} 次` : ''}`,
+            g.delta != null ? el('span', { class: `delta ${g.delta >= 0 ? 'up' : 'down'}` }, ` ${g.delta >= 0 ? '+' : '−'}${Math.abs(g.delta)}`) : null,
             el('small', { class: 'muted' }, ` ${g.ended_at.slice(5, 16)}`),
           ),
         ),
