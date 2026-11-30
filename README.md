@@ -75,7 +75,7 @@ git push origin refs/tags/v0.2.0
 兩個平台都免安裝：
 
 - Windows：exe 是單一檔案，直接執行；資料庫 `qunyinghui.db` 建在 exe 同一個資料夾
-- macOS：解壓縮 zip 得到 QunYingHui.app，可以直接打開，也可以拖進「應用程式」。App 沒有 Apple 簽章，第一次要在 Finder 對它按右鍵 →「打開」；資料庫在 `~/Library/Application Support/com.zeyanlin.qunyinghui/`
+- macOS：解壓縮 zip 得到 QunYingHui.app，可以直接打開，也可以拖進「應用程式」。App 有 Apple 開發者簽章，但還沒公證，第一次打開若被擋，到「系統設定 → 隱私權與安全性」按「強制打開」；資料庫在 `~/Library/Application Support/com.zeyanlin.qunyinghui/`
 - iOS 的自動發布以後再做
 
 ## iOS（要在 macOS 上做）

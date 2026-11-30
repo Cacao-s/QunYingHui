@@ -132,7 +132,18 @@ jobs:
         run: cargo install tauri-cli --version "^2" --locked
 
       # Shipping profile as written in Cargo.toml (LTO on); only local builds turn it off.
+      #
+      # macOS: the Tauri bundler imports APPLE_CERTIFICATE into a throwaway keychain and
+      # signs the .app with APPLE_SIGNING_IDENTITY (hardened runtime). The Windows build
+      # uses --no-bundle, so it never reads these. Secrets come from the Cacao-s org.
+      # Notarization is skipped (bundler logs a warning) until APPLE_ID, APPLE_PASSWORD
+      # and APPLE_TEAM_ID are added here. Only map secrets that exist: a missing secret
+      # is an empty env var, and the bundler treats empty as set and fails on it.
       - name: Build
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: cargo tauri build ${{ matrix.tauri-args }}
 
       # .app goes through ditto: zip drops the signature and extended attributes.
