@@ -9,8 +9,8 @@ QunYingHui (群英會) is a Chinese chess (Xiangqi) game where every AI opponent
 **棋手**
 - 輸入名號就能開始下，密碼可以不填；有密碼的帳號，切換時才要輸入
 - 重開程式自動以上次的棋手登入
-- 右上「我方：名字 ▾」選單：直接換帳號、打開竹帛錄、還原所有 AI 分數、回登入畫面
-- 點將出陣：選一位人物替自己出陣（例如曹操打曹操），按「下一步」一步一步看，不計分
+- 右上「我方：名字 ▾」選單：直接換帳號、打開竹帛錄（單局榜）與月旦評（積分榜）、還原所有 AI 分數、回登入畫面
+- 點將出陣：選一位人物出陣（例如劉禪打曹操），輪到我方可以親手下，也可以按「下一步」讓人物代下；出陣人物的投降規則照樣生效。只記竹帛錄單局分，不計總分
 
 **對手**
 - 9 位人物，由弱到強：劉禪、張飛、呂布、關羽、趙雲、周瑜、司馬懿、諸葛亮、曹操
@@ -22,16 +22,19 @@ QunYingHui (群英會) is a Chinese chess (Xiangqi) game where every AI opponent
 - 悔棋、讓子（開局前在棋盤上點選要讓的子）、認輸
 - 每盤自動保留，可以逐步重播、從任何一步重下
 
-**竹帛錄（積分榜）**
+**竹帛錄（單局榜）**
+- 每盤下完的棋記一筆單局分；代下劉禪贏曹操，比自己贏曹操分數高（劉禪被將五次就投降，量出拖累約 1.15 倍），再依親手下的比例打折
+
+**月旦評（積分榜）**
 - 所有帳號與人物的 Elo 式積分：贏強者加得多、贏弱者加得少，輸了扣分；新帳號從劉禪的 1500 起
-- 讓子換算成積分差；悔棋、中途重下、點將出陣的對局不計分，避免刷分
+- 讓子換算成積分差；悔棋扣分；中途重下、點將出陣的對局不計總分，避免刷分
 
 規格與規劃文件在 `docs/`（連到 dev_docs 的 `qunyinghui` 資料夾，由 dev_docs 的 `bootstrap.sh` 建立）。
 
 ## 技術
 
 - Tauri 2：Rust 後端，前端是純 HTML/CSS/JS（沒有 npm）
-- SQLite（`rusqlite` bundled）：桌面版的 `qunyinghui.db` 放在 exe 旁邊，iOS 放在 app data 目錄；schema 用 `PRAGMA user_version` 自動升級（目前第 8 版）
+- SQLite（`rusqlite` bundled）：桌面版的 `qunyinghui.db` 放在 exe 旁邊，iOS 放在 app data 目錄；schema 用 `PRAGMA user_version` 自動升級（目前第 11 版）
 - 密碼用 Argon2 雜湊，不存明碼
 - AI 引擎用 Rust 自己寫：negamax、alpha-beta、PVS、iterative deepening、置換表、quiescence、null move、LMR，加上人物棋風的評估項（增量計算）。曹操開局 5 秒約算到 12 層以上
 - 人物起始分、讓子價值、棋風權重都用 AI 互下量測（`cargo test --release -- --ignored`，見 `docs/PLAN-personas.md`、`docs/PLAN-handicap.md`）

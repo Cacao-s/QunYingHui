@@ -470,12 +470,13 @@ pub struct FinishedGame {
     pub handicap: Vec<usize>,
     pub ranked: bool,
     pub ended_at: String,
+    pub hand_plies: Vec<usize>,
 }
 
 pub fn finished_all(conn: &Connection) -> Res<Vec<FinishedGame>> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, user_id, opponent_id, seat, player_color, result, COALESCE(reason, ''), moves, undo_count, handicap, ranked, COALESCE(ended_at, '')
+            "SELECT id, user_id, opponent_id, seat, player_color, result, COALESCE(reason, ''), moves, undo_count, handicap, ranked, COALESCE(ended_at, ''), hand_plies
              FROM games WHERE result IS NOT NULL ORDER BY ended_at, id",
         )
         .map_err(err)?;
@@ -494,6 +495,7 @@ pub fn finished_all(conn: &Connection) -> Res<Vec<FinishedGame>> {
                 handicap: decode_squares(&r.get::<_, String>(9)?),
                 ranked: r.get(10)?,
                 ended_at: r.get(11)?,
+                hand_plies: decode_plies(&r.get::<_, String>(12)?),
             })
         })
         .map_err(err)?;
@@ -572,7 +574,48 @@ pub fn undo_moves(conn: &Connection, id: i64, moves: &[u16]) -> Res<()> {
         params![encode_moves(moves), id],
     )
     .map_err(err)?;
+    let kept: Vec<usize> = hand_plies(conn, id)?
+        .into_iter()
+        .filter(|&p| p < moves.len())
+        .collect();
+    set_hand_plies(conn, id, &kept)
+}
+
+fn encode_plies(plies: &[usize]) -> String {
+    plies
+        .iter()
+        .map(|p| p.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn decode_plies(raw: &str) -> Vec<usize> {
+    raw.split(',').filter_map(|t| t.parse().ok()).collect()
+}
+
+pub fn hand_plies(conn: &Connection, id: i64) -> Res<Vec<usize>> {
+    conn.query_row("SELECT hand_plies FROM games WHERE id = ?1", [id], |r| {
+        r.get::<_, String>(0)
+    })
+    .map(|raw| decode_plies(&raw))
+    .map_err(err)
+}
+
+pub fn set_hand_plies(conn: &Connection, id: i64, plies: &[usize]) -> Res<()> {
+    conn.execute(
+        "UPDATE games SET hand_plies = ?1 WHERE id = ?2",
+        params![encode_plies(plies), id],
+    )
+    .map_err(err)?;
     Ok(())
+}
+
+pub fn add_hand_ply(conn: &Connection, id: i64, ply: usize) -> Res<()> {
+    let mut plies = hand_plies(conn, id)?;
+    if !plies.contains(&ply) {
+        plies.push(ply);
+    }
+    set_hand_plies(conn, id, &plies)
 }
 
 pub fn finish_game(

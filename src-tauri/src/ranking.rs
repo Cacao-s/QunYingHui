@@ -17,6 +17,7 @@ const MARGIN_UNIT: f64 = 3000.0;
 const QUICK_PLIES: usize = 80;
 const LONG_PLIES: usize = 160;
 pub const HANDICAP_RATING: [f64; 8] = [0.0, 0.0, 190.0, 40.0, 640.0, 1600.0, 730.0, 60.0];
+pub const SURRENDER_BURDEN: f64 = 1.15;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ChronicleEntry {
@@ -27,6 +28,22 @@ pub struct ChronicleEntry {
     pub wins: i64,
     pub losses: i64,
     pub draws: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GameScore {
+    pub game_id: i64,
+    pub user_id: i64,
+    pub user_name: String,
+    pub opponent_name: String,
+    pub seat_name: Option<String>,
+    pub kind: &'static str,
+    pub player_color: i8,
+    pub result: String,
+    pub reason: String,
+    pub score: i32,
+    pub hand_share: Option<f64>,
+    pub ended_at: String,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -113,6 +130,41 @@ pub fn apply_takebacks(delta: f64, undo: i64) -> f64 {
     kept - UNDO_PENALTY * undo as f64
 }
 
+pub fn burden(hero: &persona::Persona) -> f64 {
+    if hero.surrender_checks > 0 {
+        SURRENDER_BURDEN
+    } else {
+        1.0
+    }
+}
+
+pub fn seat_score(base: f64, burden: f64, hand_share: f64) -> f64 {
+    let scaled = if base > 0.0 {
+        base * burden
+    } else {
+        base / burden
+    };
+    scaled * hand_share
+}
+
+pub fn hand_share(game: &store::FinishedGame) -> f64 {
+    let first = if game.player_color == crate::engine::board::RED {
+        0
+    } else {
+        1
+    };
+    let ours = (game.moves.len() + 1 - first) / 2;
+    if ours == 0 {
+        return 0.0;
+    }
+    let hand = game
+        .hand_plies
+        .iter()
+        .filter(|&&p| p < game.moves.len() && p % 2 == first)
+        .count();
+    hand.min(ours) as f64 / ours as f64
+}
+
 fn is_decisive(reason: &str) -> bool {
     matches!(reason, "將死" | "困斃")
 }
@@ -129,8 +181,17 @@ pub fn unranked_reason(game: &store::FinishedGame) -> Option<&'static str> {
 
 pub struct Chronicle {
     pub entries: Vec<ChronicleEntry>,
-    pub game_deltas: HashMap<i64, i32>,
     pub unranked: HashMap<i64, &'static str>,
+    pub scores: Vec<GameScore>,
+}
+
+impl Chronicle {
+    pub fn score_of(&self, game_id: i64) -> Option<i32> {
+        self.scores
+            .iter()
+            .find(|s| s.game_id == game_id)
+            .map(|s| s.score)
+    }
 }
 
 pub fn compute(conn: &Connection) -> Res<Chronicle> {
@@ -153,7 +214,9 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
         .into_iter()
         .chain(customs.iter().map(persona::from_custom));
     let mut hero_starts = Vec::new();
+    let mut people: HashMap<String, persona::Persona> = HashMap::new();
     for hero in heroes {
+        people.insert(hero.id.clone(), hero.clone());
         let start = hero_start(&hero);
         hero_starts.push((hero.id.clone(), start));
         let entry = ChronicleEntry {
@@ -177,22 +240,29 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
             }
         }
     };
-    let mut game_deltas = HashMap::new();
     let mut unranked = HashMap::new();
+    let mut scores = Vec::new();
     for game in store::finished_all(conn)? {
         while next_reset < resets.len() && resets[next_reset] <= game.ended_at {
             reset_heroes(&mut entries);
             next_reset += 1;
         }
-        if let Some(reason) = unranked_reason(&game) {
+        let skip = unranked_reason(&game);
+        if let Some(reason) = skip {
             unranked.insert(game.id, reason);
-            continue;
         }
         let ours = account_id(game.user_id);
         let theirs = game.opponent_id.clone();
         if !entries.contains_key(&ours) || !entries.contains_key(&theirs) {
             continue;
         }
+        let seat = match game.seat.as_deref() {
+            Some(id) => match people.get(id) {
+                Some(hero) => Some(hero),
+                None => continue,
+            },
+            None => None,
+        };
         let mut pos = Position::start_without(&game.handicap);
         for &m in &game.moves {
             pos.make(m);
@@ -217,9 +287,38 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
         };
         let (d_ours, d_theirs) = deltas(our_eff, their_eff, &facts);
         let d_ours = apply_takebacks(d_ours, game.undo_count);
+        let mut entry = GameScore {
+            game_id: game.id,
+            user_id: game.user_id,
+            user_name: entries[&ours].0.name.clone(),
+            opponent_name: entries[&theirs].0.name.clone(),
+            seat_name: seat.map(|h| h.name.clone()),
+            kind: skip.unwrap_or("一般"),
+            player_color: game.player_color,
+            result: game.result.clone(),
+            reason: game.reason.clone(),
+            score: 0,
+            hand_share: None,
+            ended_at: game.ended_at.clone(),
+        };
+        if skip.is_some() {
+            let single = match seat {
+                Some(hero) => {
+                    let share = hand_share(&game);
+                    entry.hand_share = Some(share);
+                    seat_score(d_ours, burden(hero), share)
+                }
+                None => d_ours,
+            };
+            entry.score = single.round() as i32;
+            scores.push(entry);
+            continue;
+        }
         let new_ours = (our_rating + d_ours).max(FLOOR);
         let new_theirs = (their_rating + d_theirs).max(FLOOR);
-        game_deltas.insert(game.id, (new_ours - our_rating).round() as i32);
+        let gained = (new_ours - our_rating).round() as i32;
+        entry.score = gained;
+        scores.push(entry);
         for (id, rating, result) in [
             (&ours, new_ours, outcome),
             (&theirs, new_theirs, 1.0 - outcome),
@@ -246,10 +345,15 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
         })
         .collect();
     list.sort_by(|a, b| b.rating.cmp(&a.rating).then_with(|| a.name.cmp(&b.name)));
+    scores.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.ended_at.cmp(&a.ended_at))
+    });
     Ok(Chronicle {
         entries: list,
-        game_deltas,
         unranked,
+        scores,
     })
 }
 
@@ -344,7 +448,7 @@ mod tests {
         let user = store::create_user(&conn, "甲", None).unwrap();
         let clean = store::create_game(&conn, user, "cao-cao", 1, None).unwrap();
         store::finish_game(&conn, clean, &[], "win", "認輸").unwrap();
-        let clean_gain = compute(&conn).unwrap().game_deltas[&clean];
+        let clean_gain = compute(&conn).unwrap().score_of(clean).unwrap();
         let conn = db::open_in_memory().unwrap();
         let user = store::create_user(&conn, "甲", None).unwrap();
         let undone = store::create_game(&conn, user, "cao-cao", 1, None).unwrap();
@@ -353,7 +457,7 @@ mod tests {
         let c = compute(&conn).unwrap();
         assert!(!c.unranked.contains_key(&undone));
         assert_eq!(
-            c.game_deltas[&undone],
+            c.score_of(undone).unwrap(),
             (clean_gain as f64 * 0.75 - 10.0).round() as i32
         );
     }
@@ -371,7 +475,9 @@ mod tests {
         let c = compute(&conn).unwrap();
         assert_eq!(c.unranked[&branched], "王粲覆局");
         assert_eq!(c.unranked[&seated], "點將出陣");
-        assert!(c.game_deltas.is_empty());
+        assert_eq!(c.scores.len(), 2);
+        assert!(c.scores.iter().all(|g| g.kind != "一般"));
+        assert!(c.score_of(branched).unwrap() > 0);
         let cao = c.entries.iter().find(|e| e.id == "cao-cao").unwrap();
         assert_eq!((cao.wins, cao.losses), (0, 0));
         assert_eq!(
@@ -380,19 +486,90 @@ mod tests {
         );
     }
 
+    fn opening(plies: usize) -> Vec<u16> {
+        let mut pos = Position::start_without(&[]);
+        let mut moves = Vec::new();
+        for _ in 0..plies {
+            let m = pos.legal_moves()[0];
+            pos.make(m);
+            moves.push(m);
+        }
+        moves
+    }
+
+    fn seat_game(conn: &Connection, user: i64, result: &str, hand: &[usize]) -> i64 {
+        let g = store::create_game(conn, user, "cao-cao", 1, Some("liu-shan")).unwrap();
+        store::set_hand_plies(conn, g, hand).unwrap();
+        store::finish_game(conn, g, &opening(4), result, "認輸").unwrap();
+        g
+    }
+
+    #[test]
+    fn commanding_liu_shan_to_beat_cao_cao_outscores_beating_him_alone() {
+        let conn = db::open_in_memory().unwrap();
+        let user = store::create_user(&conn, "甲", None).unwrap();
+        let alone = store::create_game(&conn, user, "cao-cao", 1, None).unwrap();
+        store::finish_game(&conn, alone, &opening(4), "win", "認輸").unwrap();
+        let alone_gain = compute(&conn).unwrap().score_of(alone).unwrap();
+
+        let conn = db::open_in_memory().unwrap();
+        let user = store::create_user(&conn, "甲", None).unwrap();
+        let led = seat_game(&conn, user, "win", &[0, 2]);
+        let half = seat_game(&conn, user, "win", &[0]);
+        let watched = seat_game(&conn, user, "win", &[]);
+        let lost = seat_game(&conn, user, "loss", &[0, 2]);
+        let c = compute(&conn).unwrap();
+        let me = c.entries.iter().find(|e| e.id == account_id(user)).unwrap();
+        assert_eq!(me.rating, account_start() as i32);
+        let led_gain = c.score_of(led).unwrap();
+        assert!(led_gain > alone_gain, "{led_gain} vs {alone_gain}");
+        assert_eq!(
+            led_gain,
+            (alone_gain as f64 * SURRENDER_BURDEN).round() as i32
+        );
+        assert_eq!(
+            c.score_of(half).unwrap(),
+            (led_gain as f64 / 2.0).round() as i32
+        );
+        assert_eq!(c.score_of(watched), Some(0));
+        assert!(c.score_of(lost).unwrap() <= 0);
+    }
+
+    #[test]
+    fn seat_losses_cost_less_and_plain_seats_carry_no_burden() {
+        assert!((seat_score(100.0, SURRENDER_BURDEN, 1.0) - 115.0).abs() < 1e-9);
+        assert!((seat_score(-23.0, SURRENDER_BURDEN, 1.0) + 20.0).abs() < 1e-9);
+        assert_eq!(seat_score(-20.0, 1.0, 0.5), -10.0);
+        assert_eq!(
+            burden(&persona::builtin_by_id("liu-shan").unwrap()),
+            SURRENDER_BURDEN
+        );
+        assert_eq!(burden(&persona::builtin_by_id("zhuge-liang").unwrap()), 1.0);
+    }
+
+    #[test]
+    fn undo_drops_hand_marks_past_the_new_end() {
+        let conn = db::open_in_memory().unwrap();
+        let user = store::create_user(&conn, "甲", None).unwrap();
+        let g = store::create_game(&conn, user, "cao-cao", 1, Some("liu-shan")).unwrap();
+        store::set_hand_plies(&conn, g, &[0, 2]).unwrap();
+        store::undo_moves(&conn, g, &opening(2)).unwrap();
+        assert_eq!(store::hand_plies(&conn, g).unwrap(), vec![0]);
+    }
+
     #[test]
     fn handicap_game_changes_the_gain() {
         let conn = db::open_in_memory().unwrap();
         let user = store::create_user(&conn, "甲", None).unwrap();
         let plain = finished(&conn, user, "guan-yu", "win");
-        let plain_gain = compute(&conn).unwrap().game_deltas[&plain];
+        let plain_gain = compute(&conn).unwrap().score_of(plain).unwrap();
 
         let conn = db::open_in_memory().unwrap();
         let user = store::create_user(&conn, "甲", None).unwrap();
         let given = store::create_game(&conn, user, "guan-yu", 1, None).unwrap();
         store::set_handicap(&conn, given, &[81]).unwrap();
         store::finish_game(&conn, given, &[], "win", "認輸").unwrap();
-        let given_gain = compute(&conn).unwrap().game_deltas[&given];
+        let given_gain = compute(&conn).unwrap().score_of(given).unwrap();
         assert!(given_gain > plain_gain, "{given_gain} vs {plain_gain}");
     }
 

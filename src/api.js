@@ -15,6 +15,7 @@ const API = {
   logout: () => invoke('logout'),
   session: () => invoke('session'),
   chronicle: () => invoke('chronicle'),
+  gameScores: () => invoke('game_scores'),
   resetHeroRatings: () => invoke('reset_hero_ratings'),
   lineTemplates: () => invoke('line_templates'),
   customQuote: (calc, steady) => invoke('custom_quote', { calc, steady }),

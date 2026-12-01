@@ -13,7 +13,7 @@ use crate::models::{
     AiInfo, Bootstrap, GameList, GameRow, GameView, MoveView, ReplayView, Session, UserView,
 };
 use crate::persona::{self, CustomSpec, Event, Persona};
-use crate::ranking::{self, ChronicleEntry};
+use crate::ranking::{self, ChronicleEntry, GameScore};
 use crate::store::{self, Res};
 
 const LOSING_AT: i32 = 300;
@@ -74,7 +74,7 @@ fn build_session(conn: &Connection, user: UserView) -> Res<Session> {
     let chronicle = ranking::compute(conn)?;
     let mut recent = store::recent_games(conn, user.id, 30)?;
     for game in &mut recent {
-        game.delta = chronicle.game_deltas.get(&game.id).copied();
+        game.delta = chronicle.score_of(game.id);
         game.unranked = chronicle.unranked.get(&game.id).map(|r| r.to_string());
     }
     Ok(Session {
@@ -249,6 +249,11 @@ pub fn chronicle(state: State<AppState>) -> Res<Vec<ChronicleEntry>> {
 }
 
 #[tauri::command]
+pub fn game_scores(state: State<AppState>) -> Res<Vec<GameScore>> {
+    Ok(ranking::compute(&*conn(&state)?)?.scores)
+}
+
+#[tauri::command]
 pub fn select_opponent(state: State<AppState>, opponent_id: String) -> Res<Session> {
     let conn = conn(&state)?;
     let user = require_user(&conn)?;
@@ -278,7 +283,7 @@ pub fn game_list(state: State<AppState>) -> Res<GameList> {
     let (mut ongoing, mut finished) = (Vec::new(), Vec::new());
     for mut game in store::user_games(&conn, user.id)? {
         if game.result.is_some() {
-            game.delta = chronicle.game_deltas.get(&game.id).copied();
+            game.delta = chronicle.score_of(game.id);
             game.unranked = chronicle.unranked.get(&game.id).map(|r| r.to_string());
             finished.push(game);
         } else {
@@ -359,6 +364,11 @@ pub fn branch_from(state: State<AppState>, game_id: i64, ply: usize) -> Res<Sess
     )?;
     store::set_handicap(&conn, id, &source.handicap)?;
     store::save_moves(&conn, id, &moves)?;
+    let hand: Vec<usize> = store::hand_plies(&conn, source.id)?
+        .into_iter()
+        .filter(|&p| p < ply)
+        .collect();
+    store::set_hand_plies(&conn, id, &hand)?;
     store::set_unranked(&conn, id)?;
     store::set_current_opponent(&conn, user.id, Some(&source.opponent_id))?;
     store::set_current_seat(&conn, user.id, seat)?;
@@ -466,9 +476,6 @@ pub fn play_move(state: State<AppState>, from: usize, to: usize) -> Res<GameView
     let conn = conn(&state)?;
     let user = require_user(&conn)?;
     let mut row = require_game(&conn, user.id)?;
-    if row.seat.is_some() {
-        return Err("目前是點將出陣，請按「下一步」".into());
-    }
     let mut pos = game::replay(&row.handicap, &row.moves)?;
     if pos.turn != row.player_color {
         return Err("還沒輪到我方".into());
@@ -481,6 +488,9 @@ pub fn play_move(state: State<AppState>, from: usize, to: usize) -> Res<GameView
         return Err("這步不合規則".into());
     }
     row.moves.push(m);
+    if row.seat.is_some() {
+        store::add_hand_ply(&conn, row.id, row.moves.len() - 1)?;
+    }
     let mut view = conclude(&conn, &row, None)?;
     if view.finished {
         if let Ok(hero) = opponent(&conn, user.id, &row.opponent_id) {
@@ -586,6 +596,11 @@ fn ai_step(state: &State<AppState>, for_seat: bool) -> Res<GameView> {
         };
         return Ok(view);
     }
+    if !view.finished {
+        if let Some(given_up) = seat_gives_up(&conn, user.id, &row, &hero)? {
+            return Ok(given_up);
+        }
+    }
     view.line = if view.finished {
         ending_line(&hero, &view)
     } else if view.check_square.is_some() {
@@ -601,12 +616,36 @@ fn ai_step(state: &State<AppState>, for_seat: bool) -> Res<GameView> {
     Ok(view)
 }
 
+fn seat_gives_up(
+    conn: &Connection,
+    user_id: i64,
+    row: &GameRow,
+    rival: &Persona,
+) -> Res<Option<GameView>> {
+    let Some(seat) = row.seat.as_deref() else {
+        return Ok(None);
+    };
+    let hero = opponent(conn, user_id, seat)?;
+    if hero.surrender_checks == 0 {
+        return Ok(None);
+    }
+    let scared = game::check_tally(&row.handicap, &row.moves)?.scared[side_index(row.player_color)];
+    if scared < hero.surrender_checks as u32 {
+        return Ok(None);
+    }
+    let reason = format!("{}投降", hero.name);
+    store::finish_game(conn, row.id, &row.moves, "loss", &reason)?;
+    let mut view = game::view(row, Some(("loss", &reason)), None)?;
+    view.line = say(rival, Event::Win);
+    Ok(Some(view))
+}
+
 #[tauri::command]
 pub fn undo_move(state: State<AppState>) -> Res<GameView> {
     let conn = conn(&state)?;
     let user = require_user(&conn)?;
     let mut row = require_game(&conn, user.id)?;
-    if row.seat.is_some() || !game::can_undo(&row) {
+    if !game::can_undo(&row) {
         return Err("現在不能悔棋".into());
     }
     row.moves.truncate(row.moves.len() - 2);

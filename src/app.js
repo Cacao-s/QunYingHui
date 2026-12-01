@@ -176,7 +176,7 @@ function thinking() {
 
 function playable() {
   const game = state.game;
-  return !state.replay && !seatMode() && game && !game.finished && !game.ai_turn && !thinking();
+  return !state.replay && game && !game.finished && !game.ai_turn && !thinking();
 }
 
 function canRestart() {
@@ -292,7 +292,7 @@ $('board').addEventListener('click', async (event) => {
       toast(error);
     }
     render();
-    afterMove();
+    afterMove(true);
     return;
   }
 
@@ -302,18 +302,18 @@ $('board').addEventListener('click', async (event) => {
   renderBoard();
 });
 
-function afterMove() {
+function afterMove(byHand = false) {
   if (!state.game) return;
   if (state.game.finished) {
     refreshRecord();
   } else {
-    maybeAi();
+    maybeAi(byHand);
   }
 }
 
-function maybeAi() {
+function maybeAi(byHand = false) {
   const game = state.game;
-  if (seatMode()) return;
+  if (seatMode() && !byHand) return;
   if (game && game.ai_turn && !game.finished && !state.pendingAi.has(game.id)) aiTurn(game.id);
 }
 
@@ -385,12 +385,15 @@ function setMenu(which) {
   const opponent = which === 'opponent';
   const account = which === 'account';
   const chronicle = which === 'chronicle';
+  const annals = which === 'annals';
   const review = which === 'review';
   $('opponent-menu').hidden = !opponent;
   $('account-menu').hidden = !account;
   $('chronicle').hidden = !chronicle;
+  $('annals').hidden = !annals;
   $('review').hidden = !review;
-  $('menu-backdrop').hidden = !(opponent || account || chronicle || review);
+  $('menu-backdrop').hidden = !(opponent || account || chronicle || annals || review);
+  $('open-annals').setAttribute('aria-expanded', String(annals));
   $('open-review').setAttribute('aria-expanded', String(review));
   $('open-menu').setAttribute('aria-expanded', String(opponent));
   $('open-account').setAttribute('aria-expanded', String(account));
@@ -410,6 +413,19 @@ $('open-chronicle').addEventListener('click', async () => {
   }
 });
 $('close-chronicle').addEventListener('click', () => setMenu(false));
+$('open-annals').addEventListener('click', async () => {
+  if (!$('annals').hidden) {
+    setMenu(false);
+    return;
+  }
+  try {
+    renderAnnals(await API.gameScores());
+    setMenu('annals');
+  } catch (error) {
+    toast(error);
+  }
+});
+$('close-annals').addEventListener('click', () => setMenu(false));
 $('close-review').addEventListener('click', () => setMenu(false));
 $('open-review').addEventListener('click', async () => {
   try {
@@ -437,7 +453,7 @@ function renderReview(list) {
     el('span', { class: `badge ${g.result}` }, RESULT_TEXT[g.result]),
     el('span', { class: 'review-text' }, `${gameLine(g)} · ${g.reason}`,
       g.delta != null ? el('span', { class: `delta ${g.delta >= 0 ? 'up' : 'down'}` }, ` ${g.delta >= 0 ? '+' : '−'}${Math.abs(g.delta)}`) : null,
-      g.unranked ? el('span', { class: 'unranked' }, ` 不計分（${g.unranked}）`) : null,
+      g.unranked ? el('span', { class: 'unranked' }, ` 不計總分（${g.unranked}）`) : null,
       el('small', { class: 'muted' }, ` ${(g.ended_at || '').slice(5, 16)}`),
     ),
     el('button', { class: 'mini', type: 'button', onclick: () => { setMenu(false); openReplay(g.id); } }, '重看'),
@@ -457,6 +473,27 @@ async function resumeGame(gameId) {
   } catch (error) {
     toast(error);
   }
+}
+
+function renderAnnals(scores) {
+  const me = state.session ? state.session.user.id : null;
+  const rows = scores.map((g, index) => {
+    const who = g.seat_name ? `${g.seat_name}出陣（${g.user_name}）` : g.user_name;
+    const detail = [g.player_color === 1 ? '執紅' : '執黑', g.reason];
+    if (g.hand_share != null) detail.push(`親手 ${Math.round(g.hand_share * 100)}%`);
+    if (g.kind !== '一般') detail.push(`${g.kind}，不計總分`);
+    detail.push((g.ended_at || '').slice(0, 16));
+    return el('tr', { class: g.user_id === me ? 'mine' : '' },
+      el('td', { class: 'num' }, index + 1),
+      el('td', {},
+        el('b', {}, who), ` 對 ${g.opponent_name}`,
+        el('div', { class: 'muted small' }, detail.join(' · ')),
+      ),
+      el('td', {}, el('span', { class: `badge ${g.result}` }, RESULT_TEXT[g.result])),
+      el('td', { class: `num rating delta ${g.score >= 0 ? 'up' : 'down'}` }, `${g.score >= 0 ? '+' : '−'}${Math.abs(g.score)}`),
+    );
+  });
+  $('annals-body').replaceChildren(...(rows.length ? rows : [el('tr', {}, el('td', { colspan: 4, class: 'muted' }, '還沒有下完的棋。'))]));
 }
 
 function renderChronicle(entries) {
@@ -863,8 +900,9 @@ function renderStatus() {
     status.textContent = `${game.ai_turn ? hero.name : seatName()}思考中…`;
     status.classList.add('thinking');
   } else if (seatMode()) {
-    const mover = game.ai_turn ? hero.name : seatName();
-    status.textContent = `輪到${mover}（${sideName(game.turn)}）：按「下一步」`;
+    status.textContent = game.ai_turn
+      ? `輪到${hero.name}（${sideName(game.turn)}）：按「下一步」`
+      : `輪到我方（${sideName(game.turn)}）：親手下，或按「下一步」讓${seatName()}下`;
   } else if (game.ai_turn) {
     status.textContent = `${hero.name}思考中…`;
     status.classList.add('thinking');
@@ -879,7 +917,8 @@ function renderStatus() {
   }
   const notes = [];
   if (game && game.handicap && game.handicap.length) notes.push(handicapText(game.handicap, game.player_color, seatName(), hero.name));
-  if (game && game.ranked === false) notes.push('王粲覆局：這盤不計分');
+  if (game && game.ranked === false) notes.push('王粲覆局：只記竹帛錄單局分，不計月旦評總分');
+  else if (seatMode() && game && !game.finished) notes.push(`點將出陣：只記竹帛錄單局分，親手下的比例越高分越多${game.undo_count ? `；已悔棋 ${game.undo_count} 次` : ''}`);
   else if (game && game.undo_count > 0) notes.push(`已悔棋 ${game.undo_count} 次：贏了只拿 ${[100, 75, 50, 25, 0][Math.min(game.undo_count, 4)]}%，另扣 ${game.undo_count * 10} 分`);
   if (game && game.checks) {
     const mine = game.player_color === 1 ? 0 : 1;
@@ -955,12 +994,8 @@ function renderActions() {
       el('button', { onclick: () => startGame(-1) }, `${who}執黑後手`),
       el('button', { onclick: openSetup }, '讓子…'),
     );
-  } else if (seatMode()) {
-    const end = el('button', { class: state.resignArmed ? 'danger' : '', onclick: resign }, state.resignArmed ? '確定結束？' : '結束這盤');
-    end.disabled = thinking();
-    buttons.push(end);
   } else {
-    const undo = el('button', { onclick: undoMove, title: '悔棋：每次扣 10 分，贏了加分打折（王粲覆局不計分）' }, game.undo_count ? `悔棋（已 ${game.undo_count} 次）` : '悔棋');
+    const undo = el('button', { onclick: undoMove, title: '悔棋：每次扣 10 分，贏了加分打折（王粲覆局、點將出陣只影響單局分）' }, game.undo_count ? `悔棋（已 ${game.undo_count} 次）` : '悔棋');
     undo.disabled = thinking() || !game.can_undo;
     const resignButton = el('button', { class: state.resignArmed ? 'danger' : '', onclick: resign }, state.resignArmed ? '確定認輸？' : '認輸');
     resignButton.disabled = thinking();
@@ -1009,7 +1044,7 @@ function renderRecord() {
             el('span', { class: `badge ${g.result}` }, RESULT_TEXT[g.result]),
             ` ${g.seat ? `${persona(g.seat).name}出陣 對 ` : ''}${persona(g.opponent_id).name} · ${g.player_color === 1 ? '執紅' : '執黑'} · ${g.reason} · ${Math.ceil(g.plies / 2)} 回合${g.undo_count ? ` · 悔棋 ${g.undo_count} 次` : ''}`,
             g.delta != null ? el('span', { class: `delta ${g.delta >= 0 ? 'up' : 'down'}` }, ` ${g.delta >= 0 ? '+' : '−'}${Math.abs(g.delta)}`) : null,
-            g.unranked ? el('span', { class: 'unranked' }, ` 不計分（${g.unranked}）`) : null,
+            g.unranked ? el('span', { class: 'unranked' }, ` 不計總分（${g.unranked}）`) : null,
             el('small', { class: 'muted' }, ` ${g.ended_at.slice(5, 16)}`),
           ),
         ),

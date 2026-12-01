@@ -54,6 +54,7 @@ pub fn run() {
             commands::logout,
             commands::session,
             commands::chronicle,
+            commands::game_scores,
             commands::line_templates,
             commands::custom_quote,
             commands::reset_hero_ratings,

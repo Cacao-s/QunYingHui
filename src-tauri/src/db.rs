@@ -120,6 +120,10 @@ fn migrate(conn: &Connection) -> Result<()> {
         conn.execute_batch("UPDATE custom_opponents SET resign = 3 WHERE resign <> 0;")?;
         conn.pragma_update(None, "user_version", 10)?;
     }
+    if version < 11 {
+        conn.execute_batch("ALTER TABLE games ADD COLUMN hand_plies TEXT NOT NULL DEFAULT '';")?;
+        conn.pragma_update(None, "user_version", 11)?;
+    }
     Ok(())
 }
 
@@ -146,7 +150,7 @@ mod tests {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, 11);
         prepare(&conn).unwrap();
     }
 }
