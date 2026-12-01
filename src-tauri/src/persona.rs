@@ -75,7 +75,8 @@ pub struct Persona {
     pub attack: u8,
     pub defense: u8,
     pub draw: i8,
-    pub resign_at: Option<i32>,
+    pub resign_within: u8,
+    pub surrender_checks: u8,
     pub custom: bool,
     pub favorite: i8,
     pub trade: i8,
@@ -95,7 +96,7 @@ pub struct Persona {
 pub const DRAW_LABELS: [&str; 5] = ["不和", "略求勝", "中立", "願和", "想和"];
 const TOLERANCE: [i32; 6] = [0, 20, 50, 100, 180, 300];
 const THINK_MS: [u64; 6] = [100, 100, 300, 600, 1000, 3000];
-pub const CUSTOM_RESIGN_AT: i32 = 500;
+pub const MAX_RESIGN_WITHIN: u8 = 5;
 pub const OVERCONFIDENT_LEAD: i32 = 150;
 pub const STYLE_PER_STAR: i32 = 3;
 pub const DARING_PER_LEVEL: i32 = 12;
@@ -248,7 +249,7 @@ fn builtin(
     quote: &str,
     blurb: &str,
     stats: (u8, u8, u8, u8, i8),
-    resign_at: Option<i32>,
+    resign_within: u8,
     pace_ms: u64,
     overconfident: bool,
     lines: &'static Lines,
@@ -265,7 +266,8 @@ fn builtin(
         attack,
         defense,
         draw,
-        resign_at,
+        resign_within,
+        surrender_checks: 0,
         custom: false,
         favorite: 0,
         trade: 0,
@@ -287,6 +289,11 @@ impl Persona {
         self
     }
 
+    fn timid(mut self, checks: u8) -> Self {
+        self.surrender_checks = checks;
+        self
+    }
+
     fn thinking(mut self, ms: u64) -> Self {
         self.think_ms = ms;
         self
@@ -300,13 +307,14 @@ pub fn builtins() -> Vec<Persona> {
             "劉禪",
             "蜀後主",
             "此間樂，不思蜀。",
-            "最好相處的對手：算得淺、常漏子，落後一點就投降。",
+            "最好相處的對手：算得淺、常漏子；被將軍五次就投降（自己領先時被將不算）。",
             (1, 5, 1, 2, 2),
-            Some(150),
+            0,
             800,
             false,
             &LIU_SHAN,
-        ),
+        )
+        .timid(5),
         builtin(
             "zhang-fei",
             "張飛",
@@ -314,7 +322,7 @@ pub fn builtins() -> Vec<Persona> {
             "燕人張翼德在此！",
             "一路衝殺不回頭，秒下、不求和，但破綻也多。",
             (2, 4, 5, 1, -2),
-            None,
+            0,
             0,
             false,
             &ZHANG_FEI,
@@ -327,7 +335,7 @@ pub fn builtins() -> Vec<Persona> {
             "人中呂布，馬中赤兔。",
             "三國第一猛將：攻得兇、守得鬆，有勇無謀，從不求和、也從不投降。",
             (3, 3, 5, 1, -2),
-            None,
+            0,
             0,
             false,
             &LU_BU,
@@ -340,7 +348,7 @@ pub fn builtins() -> Vec<Persona> {
             "玉可碎而不可改其白。",
             "算得不差，但一領先就輕敵，大意失荊州。",
             (3, 2, 4, 3, -1),
-            None,
+            0,
             1200,
             true,
             &GUAN_YU,
@@ -351,9 +359,9 @@ pub fn builtins() -> Vec<Persona> {
             "趙雲",
             "常勝將軍",
             "吾乃常山趙子龍也！",
-            "攻守穩健、極少失誤，一身是膽卻不冒進；大勢已去才會認輸。",
+            "攻守穩健、極少失誤，一身是膽卻不冒進；看出三步內要被將死才認輸。",
             (3, 1, 3, 4, 0),
-            Some(900),
+            3,
             600,
             false,
             &ZHAO_YUN,
@@ -364,9 +372,9 @@ pub fn builtins() -> Vec<Persona> {
             "周瑜",
             "美周郎",
             "既生瑜，何生亮！",
-            "算得深、攻勢凌厲，偏好中炮開局；大勢已去才會認輸。",
+            "算得深、攻勢凌厲，偏好中炮開局；看出三步內要被將死才認輸。",
             (4, 1, 4, 3, 0),
-            Some(900),
+            3,
             800,
             false,
             &ZHOU_YU,
@@ -377,9 +385,9 @@ pub fn builtins() -> Vec<Persona> {
             "司馬懿",
             "冢虎",
             "老夫最擅長的，就是等。",
-            "攻少守多、算得深，願意和棋，非常難輸。",
+            "攻少守多、算得深，願意和棋，非常難輸；看出兩步內要被將死才認輸。",
             (5, 0, 2, 5, 1),
-            None,
+            2,
             0,
             false,
             &SIMA_YI,
@@ -391,9 +399,9 @@ pub fn builtins() -> Vec<Persona> {
             "諸葛亮",
             "臥龍",
             "鞠躬盡瘁，死而後已。",
-            "算得最深、幾乎不失誤，攻守都有、布局多變；大勢已去才會認輸。",
+            "算得最深、幾乎不失誤，攻守都有、布局多變；看出三步內要被將死才認輸。",
             (5, 0, 4, 3, 0),
-            Some(900),
+            3,
             0,
             false,
             &ZHUGE_LIANG,
@@ -405,9 +413,9 @@ pub fn builtins() -> Vec<Persona> {
             "曹操",
             "魏武帝",
             "老驥伏櫪，志在千里。",
-            "攻守兼備的最終頭目：算得深、攻得狠，也守得住。",
+            "攻守兼備的最終頭目：算得深、攻得狠，也守得住，絕不投降。",
             (5, 0, 5, 5, -1),
-            None,
+            0,
             0,
             false,
             &CAO_CAO,
@@ -429,7 +437,7 @@ pub struct CustomSpec {
     pub attack: u8,
     pub defense: u8,
     pub draw: i8,
-    pub resign: bool,
+    pub resign: u8,
     pub lines: Vec<Option<String>>,
 }
 
@@ -450,10 +458,10 @@ pub fn from_custom(spec: &CustomSpec) -> Persona {
         spec.attack,
         spec.defense,
         draw_label,
-        if spec.resign {
-            "落後很多會投降"
+        if spec.resign == 0 {
+            "絕不投降".to_string()
         } else {
-            "不投降"
+            format!("看出 {} 步內要被將死就投降", spec.resign)
         }
     );
     Persona {
@@ -467,7 +475,8 @@ pub fn from_custom(spec: &CustomSpec) -> Persona {
         attack: spec.attack,
         defense: spec.defense,
         draw: spec.draw,
-        resign_at: spec.resign.then_some(CUSTOM_RESIGN_AT),
+        resign_within: spec.resign.min(MAX_RESIGN_WITHIN),
+        surrender_checks: 0,
         custom: true,
         pace_ms: 0,
         quiesce: spec.blunder < 5,
@@ -576,7 +585,7 @@ mod tests {
             attack: 3,
             defense: 3,
             draw: 0,
-            resign: false,
+            resign: 0,
             lines,
         };
         let hero = from_custom(&spec);

@@ -881,6 +881,16 @@ function renderStatus() {
   if (game && game.handicap && game.handicap.length) notes.push(handicapText(game.handicap, game.player_color, seatName(), hero.name));
   if (game && game.ranked === false) notes.push('王粲覆局：這盤不計分');
   else if (game && game.undo_count > 0) notes.push(`已悔棋 ${game.undo_count} 次：贏了只拿 ${[100, 75, 50, 25, 0][Math.min(game.undo_count, 4)]}%，另扣 ${game.undo_count * 10} 分`);
+  if (game && game.checks) {
+    const mine = game.player_color === 1 ? 0 : 1;
+    const tallies = [[seatMode() ? persona(state.session.seat) : null, seatName(), mine], [hero, hero.name, 1 - mine]]
+      .filter(([, , side]) => game.checks[side] > 0)
+      .map(([who, name, side]) => {
+        const limit = who && who.surrender_checks;
+        return limit ? `${name}被將軍 ${game.checks[side]} 次（不利時 ${game.scared[side]}／${limit}，滿了就投降）` : `${name}被將軍 ${game.checks[side]} 次`;
+      });
+    if (tallies.length) notes.push(tallies.join('，'));
+  }
   if (notes.length) info = [notes.join('；'), info].filter(Boolean).join('　');
   $('ai-info').textContent = info;
 }
@@ -968,7 +978,7 @@ function renderMoves() {
     const cell = (k) => {
       if (!moves[k]) return el('span', { class: 'mv' }, '');
       const current = r && r.step === k + 1;
-      const node = el('span', { class: `mv ${k % 2 ? 'black' : 'red'} ${current ? 'current' : ''}` }, moves[k].text);
+      const node = el('span', { class: `mv ${k % 2 ? 'black' : 'red'} ${current ? 'current' : ''}` }, moves[k].text, moves[k].check ? el('b', { class: 'check-mark' }, ' 將') : null);
       if (r) node.addEventListener('click', () => replayStep(k + 1));
       return node;
     };
@@ -1081,7 +1091,13 @@ $('custom-cancel').addEventListener('click', () => {
 
 for (const input of $('custom-form').querySelectorAll('input[type=range]')) {
   const out = $('custom-form').querySelector(`output[for=${input.id}]`);
-  const update = () => { out.textContent = input.name === 'draw' ? DRAW_LABELS[Number(input.value) + 2] : input.value; };
+  const update = () => {
+    out.textContent = input.name === 'draw' ? DRAW_LABELS[Number(input.value) + 2] : input.value;
+    if (input.name === 'resign') {
+      const n = Number(input.value);
+      $('c-resign-text').textContent = n === 0 ? '絕不投降，下到被將死為止。' : `看出 ${n} 步內要被將死就認輸。`;
+    }
+  };
   input.addEventListener('input', update);
   update();
 }
@@ -1097,7 +1113,7 @@ $('custom-form').addEventListener('submit', async (event) => {
       attack: Number(f.attack.value),
       defense: Number(f.defense.value),
       draw: Number(f.draw.value),
-      resign: f.resign.checked,
+      resign: Number(f.resign.value),
       lines: LINE_LABELS.map((_, i) => f[`line-${i}`].value.trim() || null),
     });
     state.session.opponents = list;

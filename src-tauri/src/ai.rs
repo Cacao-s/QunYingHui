@@ -1,6 +1,6 @@
 use crate::engine::board::{Move, Position};
 use crate::engine::book;
-use crate::engine::search::Searcher;
+use crate::engine::search::{Searcher, MATE};
 use crate::models::AiInfo;
 use crate::persona::Persona;
 
@@ -31,19 +31,25 @@ pub fn decide(
 
     let ahead_by = pos.material * pos.turn as i32;
     let tolerance = hero.tolerance(ahead_by);
-    let (mv, score, depth, nodes) = if tolerance == 0 {
+    let (mv, score, best, depth, nodes) = if tolerance == 0 {
         let result = searcher.think(pos, hero.style(), hero.think_time(), 64);
-        (result.mv?, result.score, result.depth, result.nodes)
+        (
+            result.mv?,
+            result.score,
+            result.score,
+            result.depth,
+            result.nodes,
+        )
     } else {
         let (ranked, depth) = searcher.rank_root(pos, hero.style(), hero.think_time(), 64);
         let best = ranked.first()?.1;
         let floor = best - tolerance;
         let candidates: Vec<&(Move, i32)> = ranked.iter().filter(|(_, s)| *s >= floor).collect();
         let pick = candidates[(roll % candidates.len() as u64) as usize];
-        (pick.0, pick.1, depth, searcher.nodes())
+        (pick.0, pick.1, best, depth, searcher.nodes())
     };
 
-    let resign = hero.resign_at.is_some_and(|limit| score < -limit);
+    let resign = mated_within(best, hero.resign_within);
     Some(Decision {
         mv,
         resign,
@@ -54,6 +60,13 @@ pub fn decide(
             nodes,
         },
     })
+}
+
+/// <summary>
+/// 最佳著法仍會在對方 n 步內被將死（n = 0 代表絕不投降）
+/// </summary>
+pub fn mated_within(best: i32, n: u8) -> bool {
+    n > 0 && best <= -MATE + 2 * n as i32
 }
 
 #[cfg(test)]
@@ -218,7 +231,16 @@ mod tests {
     }
 
     #[test]
-    fn liu_shan_resigns_when_far_behind_but_cao_cao_does_not() {
+    fn mated_within_counts_opponent_moves() {
+        assert!(mated_within(-MATE + 2, 1));
+        assert!(!mated_within(-MATE + 4, 1));
+        assert!(mated_within(-MATE + 10, 5));
+        assert!(!mated_within(-MATE + 2, 0));
+        assert!(!mated_within(-900, 5));
+    }
+
+    #[test]
+    fn mate_rule_resigns_when_mate_is_near_but_cao_cao_never_does() {
         let mut sq = [0i8; 90];
         sq[4] = -KING;
         sq[84] = KING;
@@ -229,9 +251,27 @@ mod tests {
         let cao = builtin_by_id("cao-cao").unwrap();
         let mut searcher = Searcher::new(16);
         assert!(
-            decide(&mut Position::from_board(sq, BLACK), &liu, &mut searcher, 1)
-                .unwrap()
-                .resign
+            decide(
+                &mut Position::from_board(sq, BLACK),
+                &Persona {
+                    resign_within: 5,
+                    ..liu
+                },
+                &mut searcher,
+                1
+            )
+            .unwrap()
+            .resign
+        );
+        assert!(
+            !decide(
+                &mut Position::from_board(sq, BLACK),
+                &builtin_by_id("liu-shan").unwrap(),
+                &mut searcher,
+                1
+            )
+            .unwrap()
+            .resign
         );
         assert!(
             !decide(

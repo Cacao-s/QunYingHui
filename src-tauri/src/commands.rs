@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use tauri::State;
 
 use crate::ai;
-use crate::engine::board::{from_sq, mv, to_sq, Position, CANNON, KNIGHT, ROOK};
+use crate::engine::board::{from_sq, mv, side_index, to_sq, Position, CANNON, KNIGHT, ROOK};
 use crate::engine::notation;
 use crate::engine::search::Searcher;
 use crate::game;
@@ -225,7 +225,7 @@ pub fn custom_quote(calc: u8, steady: u8) -> Res<i32> {
         attack: 3,
         defense: 3,
         draw: 0,
-        resign: false,
+        resign: 0,
         lines: Vec::new(),
     };
     Ok(ranking::hero_start(&persona::from_custom(&spec)) as i32)
@@ -311,12 +311,14 @@ pub fn game_replay(state: State<AppState>, game_id: i64) -> Res<ReplayView> {
     let mut moves = Vec::with_capacity(row.moves.len());
     let mut boards = vec![pos.sq.to_vec()];
     for &m in &row.moves {
+        let text = notation::chinese(&pos, m);
+        pos.make(m);
         moves.push(MoveView {
             from: from_sq(m),
             to: to_sq(m),
-            text: notation::chinese(&pos, m),
+            text,
+            check: pos.in_check(),
         });
-        pos.make(m);
         boards.push(pos.sq.to_vec());
     }
     Ok(ReplayView {
@@ -374,12 +376,12 @@ pub fn create_opponent(
     attack: u8,
     defense: u8,
     draw: i8,
-    resign: bool,
+    resign: u8,
     lines: Option<Vec<Option<String>>>,
 ) -> Res<Vec<Persona>> {
     let conn = conn(&state)?;
     let user = require_user(&conn)?;
-    if !(1..=5).contains(&steady) {
+    if !(1..=5).contains(&steady) || resign > persona::MAX_RESIGN_WITHIN {
         return Err("指標超出範圍".into());
     }
     let spec = CustomSpec {
@@ -526,7 +528,21 @@ fn ai_step(state: &State<AppState>, for_seat: bool) -> Res<GameView> {
         }
         .into());
     }
-    let decision = {
+    let scared = hero.surrender_checks > 0
+        && game::check_tally(&snapshot.handicap, &snapshot.moves)?.scared[side_index(pos.turn)]
+            >= hero.surrender_checks as u32;
+    let decision = if scared {
+        ai::Decision {
+            mv: 0,
+            resign: true,
+            info: AiInfo {
+                book: false,
+                depth: 0,
+                score: 0,
+                nodes: 0,
+            },
+        }
+    } else {
         let mut searcher = state.searcher.lock().map_err(|_| "AI 忙碌中".to_string())?;
         ai::decide(&mut pos, &hero, &mut searcher, roll())
             .ok_or_else(|| "AI 無棋可走".to_string())?
@@ -545,7 +561,11 @@ fn ai_step(state: &State<AppState>, for_seat: bool) -> Res<GameView> {
         let reason = format!("{}投降", hero.name);
         let result = if for_seat { "loss" } else { "win" };
         store::finish_game(&conn, row.id, &row.moves, result, &reason)?;
-        let mut view = game::view(&row, Some((result, &reason)), Some(decision.info))?;
+        let mut view = game::view(
+            &row,
+            Some((result, &reason)),
+            (!scared).then_some(decision.info),
+        )?;
         view.line = if for_seat {
             say(&rival, Event::Win)
         } else {

@@ -43,6 +43,43 @@ pub fn replay(handicap: &[usize], moves: &[u16]) -> Res<Position> {
     Ok(pos)
 }
 
+pub struct CheckTally {
+    pub checks: [u32; 2],
+    pub scared: [u32; 2],
+}
+
+impl CheckTally {
+    fn new() -> Self {
+        CheckTally {
+            checks: [0; 2],
+            scared: [0; 2],
+        }
+    }
+
+    fn record(&mut self, pos: &Position) {
+        if pos.in_check() {
+            let side = side_index(pos.turn);
+            self.checks[side] += 1;
+            if pos.material * pos.turn as i32 <= 0 {
+                self.scared[side] += 1;
+            }
+        }
+    }
+}
+
+pub fn check_tally(handicap: &[usize], moves: &[u16]) -> Res<CheckTally> {
+    let mut pos = Position::start_without(handicap);
+    let mut tally = CheckTally::new();
+    for &m in moves {
+        if !pos.legal_moves().contains(&m) {
+            return Err("棋譜資料毀損，無法還原這盤棋".into());
+        }
+        pos.make(m);
+        tally.record(&pos);
+    }
+    Ok(tally)
+}
+
 pub fn ending(pos: &mut Position) -> Option<Ending> {
     if pos.legal_moves().is_empty() {
         let reason = if pos.in_check() { "將死" } else { "困斃" };
@@ -99,13 +136,17 @@ pub fn can_undo(row: &GameRow) -> bool {
 pub fn view(row: &GameRow, finished: Option<(&str, &str)>, ai: Option<AiInfo>) -> Res<GameView> {
     let mut pos = Position::start_without(&row.handicap);
     let mut moves = Vec::with_capacity(row.moves.len());
+    let mut tally = CheckTally::new();
     for &m in &row.moves {
+        let text = notation::chinese(&pos, m);
+        pos.make(m);
+        tally.record(&pos);
         moves.push(MoveView {
             from: from_sq(m),
             to: to_sq(m),
-            text: notation::chinese(&pos, m),
+            text,
+            check: pos.in_check(),
         });
-        pos.make(m);
     }
     let check_square = pos.in_check().then(|| pos.kings[side_index(pos.turn)]);
     let legal = if finished.is_some() || pos.turn != row.player_color {
@@ -136,12 +177,31 @@ pub fn view(row: &GameRow, finished: Option<(&str, &str)>, ai: Option<AiInfo>) -
         undo_count: row.undo_count,
         ai,
         line: None,
+        checks: tally.checks,
+        scared: tally.scared,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scared_checks_only_count_when_not_ahead() {
+        let mut sq = [0i8; 90];
+        sq[4] = -KING;
+        sq[84] = KING;
+        sq[40] = ROOK;
+        let mut tally = CheckTally::new();
+        tally.record(&Position::from_board(sq, BLACK));
+        assert_eq!((tally.checks, tally.scared), ([0, 1], [0, 1]));
+        sq[0] = -ROOK;
+        sq[8] = -ROOK;
+        tally.record(&Position::from_board(sq, BLACK));
+        assert_eq!((tally.checks, tally.scared), ([0, 2], [0, 1]));
+        tally.record(&Position::from_board(sq, RED));
+        assert_eq!(tally.checks, [0, 2]);
+    }
 
     #[test]
     fn counts_moves_made_by_player() {

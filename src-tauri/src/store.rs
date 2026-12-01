@@ -674,7 +674,7 @@ mod tests {
             attack: 4,
             defense: 2,
             draw: 0,
-            resign: true,
+            resign: 3,
             lines: Vec::new(),
         }
     }

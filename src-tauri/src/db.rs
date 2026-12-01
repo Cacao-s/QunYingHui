@@ -116,6 +116,10 @@ fn migrate(conn: &Connection) -> Result<()> {
         conn.execute_batch("ALTER TABLE users ADD COLUMN current_game INTEGER;")?;
         conn.pragma_update(None, "user_version", 9)?;
     }
+    if version < 10 {
+        conn.execute_batch("UPDATE custom_opponents SET resign = 3 WHERE resign <> 0;")?;
+        conn.pragma_update(None, "user_version", 10)?;
+    }
     Ok(())
 }
 
@@ -142,7 +146,7 @@ mod tests {
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
         prepare(&conn).unwrap();
     }
 }

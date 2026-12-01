@@ -53,6 +53,7 @@ pub struct MoveView {
     pub from: usize,
     pub to: usize,
     pub text: String,
+    pub check: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,6 +85,8 @@ pub struct GameView {
     pub undo_count: i64,
     pub ai: Option<AiInfo>,
     pub line: Option<String>,
+    pub checks: [u32; 2],
+    pub scared: [u32; 2],
 }
 
 #[derive(Debug, Clone, Serialize)]

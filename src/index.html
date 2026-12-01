@@ -121,8 +121,12 @@
               <label class="slider"><span>守</span><input type="range" id="c-defense" name="defense" min="1" max="5" value="3"><output for="c-defense"></output></label>
               <label class="slider"><span>和</span><input type="range" id="c-draw" name="draw" min="-2" max="2" value="0"><output for="c-draw"></output></label>
             </fieldset>
-            <label class="check"><input type="checkbox" name="resign"> 落後很多時會投降</label>
-            <p class="muted small">算：想得多深。穩：越高越少失誤。攻、守：下法傾向。和：願不願意和棋。</p>
+            <fieldset>
+              <legend>認輸</legend>
+              <label class="slider"><span>降</span><input type="range" id="c-resign" name="resign" min="0" max="5" value="0"><output for="c-resign"></output></label>
+              <p id="c-resign-text" class="muted small"></p>
+            </fieldset>
+            <p class="muted small">算：想得多深。穩：越高越少失誤。攻、守：下法傾向。和：願不願意和棋。降：看出幾步內要被將死就認輸，0 是絕不投降。</p>
             <p id="custom-quote" class="small"></p>
             <details class="custom-lines" open>
               <summary>台詞（可不填）</summary>

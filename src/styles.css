@@ -261,6 +261,7 @@ button.wide { width: 100%; margin-top: 12px; }
 .recent-item.chosen { border-color: var(--accent); }
 .move-list .mv.current { background: var(--accent); color: #fff; border-radius: 4px; padding: 0 4px; }
 .move-list .mv { cursor: default; }
+.move-list .check-mark { color: #e02b1f; font-weight: 800; }
 #actions { display: grid; gap: 8px; grid-auto-flow: row; }
 #actions:not(:has(.nav)) { display: flex; flex-wrap: wrap; }
 .nav button { min-width: 44px; padding: 8px 10px; }
