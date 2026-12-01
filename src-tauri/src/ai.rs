@@ -128,10 +128,13 @@ mod tests {
         assert!(misses > 0);
     }
 
+    static SURRENDERS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
     fn duel(stronger: &Persona, weaker: &Persona, stronger_red: bool, seed: u64) -> f64 {
         let mut pos = Position::start();
         let mut searchers = [Searcher::new(18), Searcher::new(18)];
         let mut roll = seed;
+        let mut scared = [0u32; 2];
         for _ in 0..240 {
             let red_to_move = pos.turn == RED;
             let hero = if red_to_move == stronger_red {
@@ -161,12 +164,21 @@ mod tests {
             roll = roll
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);
+            if hero.surrender_checks > 0
+                && scared[side_index(pos.turn)] >= hero.surrender_checks as u32
+            {
+                SURRENDERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return if stronger_to_move { 0.0 } else { 1.0 };
+            }
             let searcher = &mut searchers[side_index(pos.turn)];
             let d = decide(&mut pos, hero, searcher, roll >> 11).expect("legal move exists");
             if d.resign {
                 return if stronger_to_move { 0.0 } else { 1.0 };
             }
             pos.make(d.mv);
+            if pos.in_check() && pos.material * pos.turn as i32 <= 0 {
+                scared[side_index(pos.turn)] += 1;
+            }
         }
         let lead = pos.material * if stronger_red { 1 } else { -1 };
         if lead > 300 {
@@ -283,5 +295,37 @@ mod tests {
             .unwrap()
             .resign
         );
+    }
+
+    #[test]
+    #[ignore]
+    fn measure_surrender_rule_value() {
+        let env = |k: &str, d: u64| {
+            std::env::var(k)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(d)
+        };
+        let games = env("QYH_GAMES", 40);
+        let ms = env("QYH_MS", 100);
+        let id = std::env::var("QYH_HERO").unwrap_or_else(|_| "zhao-yun".into());
+        let base = Persona {
+            think_ms: ms,
+            resign_within: 0,
+            surrender_checks: 0,
+            ..builtin_by_id(&id).unwrap()
+        };
+        let timid = Persona {
+            surrender_checks: 5,
+            ..base.clone()
+        };
+        let mut total = 0.0;
+        for g in 0..games {
+            total += duel(&base, &timid, g % 2 == 0, 1000 + g);
+        }
+        let free = total / games as f64;
+        let bound = 1.0 - free;
+        let surrendered = SURRENDERS.load(std::sync::atomic::Ordering::Relaxed);
+        println!("hero={id} ms={ms} games={games}: free side {free:.3}, timid side {bound:.3}, surrenders {surrendered}, multiplier {:.2}", 0.5 / bound.max(0.01));
     }
 }
