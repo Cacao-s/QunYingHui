@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>群英會 QunYingHui：跟三國名將下象棋</title>
+<meta name="description" content="群英會是一款象棋桌面遊戲。九位三國人物各是一個不同強度與棋風的 AI，從劉禪一路挑戰到曹操，贏了就在竹帛錄上升分。支援 Windows 與 macOS。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="群英會：跟三國名將下象棋">
+<meta property="og:description" content="九位三國人物，九種強度與棋風。從劉禪打到曹操。">
+<meta property="og:url" content="https://cacao-s.github.io/QunYingHui/">
+<meta property="og:image" content="https://cacao-s.github.io/QunYingHui/icon.png">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+:root {
+  --paper: #E9ECE4;
+  --board: #DDE2D6;
+  --ink: #161A22;
+  --muted: #4B5360;
+  --line: #9AA394;
+  --seal: #A5271F;
+  --seal-ink: #FFF6F1;
+  --jade: #2F5D50;
+  --piece: #F3F1E8;
+  --piece-black: #161A22;
+  --serif: "Songti TC", "Noto Serif TC", "Source Han Serif TC", "PMingLiU", serif;
+  --kai: "Kaiti TC", "STKaiti", "BiauKai", "DFKai-SB", var(--serif);
+  --sans: system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0F1319;
+    --board: #171D26;
+    --ink: #E8EAE4;
+    --muted: #A2ABB6;
+    --line: #3A4452;
+    --seal: #D8574B;
+    --seal-ink: #1A0B09;
+    --jade: #7DB8A5;
+    --piece: #E8E2D0;
+    --piece-black: #0B0E13;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0; background: var(--paper); color: var(--ink);
+  font: 400 1.0625rem/1.7 var(--sans);
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+}
+a { color: var(--jade); text-underline-offset: 0.2em; }
+:focus-visible { outline: 2px solid var(--seal); outline-offset: 3px; border-radius: 4px; }
+code { font: 0.875rem var(--mono); background: var(--board); padding: 0.1em 0.4em; border-radius: 4px; }
+.wrap { max-width: 70rem; margin: 0 auto; padding: 0 1.25rem; }
+
+header.top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.1rem 0; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 0.65rem; color: var(--ink); text-decoration: none; font: 700 1.2rem var(--serif); letter-spacing: 0.08em; }
+.brand img { width: 36px; height: 36px; border-radius: 8px; outline: 1px solid oklch(0 0 0 / 0.1); outline-offset: -1px; }
+@media (prefers-color-scheme: dark) { .brand img { outline-color: oklch(1 0 0 / 0.1); } }
+nav ul { display: flex; gap: 0.25rem 1.25rem; list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
+nav a { color: var(--muted); text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; }
+nav a:hover { color: var(--ink); }
+
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr); gap: 3rem; align-items: center; padding: 2.5rem 0 4.5rem; }
+.eyebrow { font: 500 0.875rem var(--sans); letter-spacing: 0.18em; color: var(--seal); margin: 0 0 1rem; }
+h1 { font: 800 clamp(3.4rem, 10vw, 6.4rem)/1 var(--serif); letter-spacing: 0.12em; margin: 0 0 1.25rem; }
+h1 small { display: block; font: 500 clamp(1rem, 2.4vw, 1.3rem)/1.4 var(--sans); letter-spacing: 0.04em; color: var(--muted); margin-top: 1rem; text-wrap: balance; }
+.lede { max-width: 32rem; margin: 0 0 2rem; text-wrap: pretty; }
+.cta { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.btn {
+  display: inline-flex; align-items: center; min-height: 48px; padding: 0 1.4rem; border-radius: 10px;
+  font: 600 1rem var(--sans); text-decoration: none;
+  background: var(--seal); color: var(--seal-ink);
+  transition-property: transform, background-color, box-shadow; transition-duration: 150ms; transition-timing-function: ease-out;
+  box-shadow: 0 1px 2px oklch(0 0 0 / 0.2), 0 4px 12px oklch(0.4 0.15 25 / 0.25);
+}
+.btn:hover { box-shadow: 0 1px 2px oklch(0 0 0 / 0.2), 0 6px 18px oklch(0.4 0.15 25 / 0.35); }
+.btn:active { transform: scale(0.96); }
+.btn.ghost { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line); }
+.btn.ghost:hover { box-shadow: inset 0 0 0 1.5px var(--ink); }
+
+.board { width: 100%; max-width: 30rem; justify-self: center; }
+.board svg { display: block; width: 100%; height: auto; border-radius: 14px; background: var(--board); box-shadow: 0 0 0 1px var(--line), 0 18px 40px -18px oklch(0 0 0 / 0.35); }
+.board .ln { stroke: var(--line); stroke-width: 1.6; fill: none; }
+.board .river { font: 600 30px var(--kai); fill: var(--muted); letter-spacing: 0.5em; }
+.board .pc { fill: var(--piece); stroke: var(--ink); stroke-width: 2; }
+.board .pc.b { fill: var(--piece-black); stroke: var(--line); }
+.board .pc.b + text { fill: var(--piece); }
+.board text.g { font: 700 28px var(--kai); text-anchor: middle; dominant-baseline: central; fill: var(--ink); }
+.board text.r { fill: var(--seal); }
+.board .pc.b + text.g { fill: var(--piece); }
+@media (prefers-reduced-motion: no-preference) {
+  .board .drop { animation: drop 600ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .board .drop:nth-of-type(2) { animation-delay: 120ms; }
+  .board .drop:nth-of-type(3) { animation-delay: 240ms; }
+  @keyframes drop { from { opacity: 0; transform: translateY(-10px); } }
+}
+
+section { padding: 4rem 0; border-top: 1px solid var(--line); }
+h2 { font: 700 clamp(1.7rem, 4vw, 2.4rem)/1.2 var(--serif); letter-spacing: 0.1em; margin: 0 0 0.75rem; text-wrap: balance; }
+h3 { font: 700 1.1rem/1.4 var(--serif); letter-spacing: 0.06em; margin: 0 0 0.4rem; }
+.sub { color: var(--muted); max-width: 40rem; margin: 0 0 2.25rem; text-wrap: pretty; }
+
+.ladder { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 0.5rem; align-items: end; }
+.ladder li { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 0.5rem; }
+.ladder .step { width: 100%; background: var(--board); border: 1px solid var(--line); border-radius: 10px 10px 0 0; border-bottom: 0; }
+.ladder li:nth-child(1) .step { height: 2.5rem; } .ladder li:nth-child(2) .step { height: 3.75rem; }
+.ladder li:nth-child(3) .step { height: 5rem; } .ladder li:nth-child(4) .step { height: 6.25rem; }
+.ladder li:nth-child(5) .step { height: 7.5rem; } .ladder li:nth-child(6) .step { height: 8.75rem; }
+.ladder li:nth-child(7) .step { height: 10rem; } .ladder li:nth-child(8) .step { height: 11.25rem; }
+.ladder li:nth-child(9) .step { height: 12.5rem; background: var(--seal); border-color: var(--seal); }
+.seal { width: 3.1rem; height: 3.1rem; border-radius: 50%; display: grid; place-items: center; background: var(--piece); color: #161A22; box-shadow: 0 0 0 1.5px #161A22, 0 2px 6px oklch(0 0 0 / 0.2); font: 700 1.05rem var(--kai); letter-spacing: 0; }
+.ladder li:nth-child(9) .seal { color: #A5271F; }
+.ladder .nm { font: 600 0.9375rem var(--serif); letter-spacing: 0.04em; writing-mode: horizontal-tb; white-space: nowrap; }
+.ladder-note { display: flex; justify-content: space-between; margin-top: 0.75rem; font-size: 0.875rem; color: var(--muted); }
+
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.card { background: var(--board); border: 1px solid var(--line); border-radius: 14px; padding: 1.4rem 1.4rem 1.5rem; }
+.card p { margin: 0; color: var(--muted); font-size: 1rem; text-wrap: pretty; }
+.card ul { margin: 0; padding-left: 1.1rem; color: var(--muted); }
+.card li + li { margin-top: 0.3rem; }
+.card .tag { font: 600 0.8125rem var(--sans); letter-spacing: 0.14em; color: var(--seal); margin: 0 0 0.5rem; }
+
+.dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.dl .card { display: flex; flex-direction: column; gap: 0.75rem; align-items: flex-start; }
+.dl .file { font: 0.8125rem var(--mono); color: var(--muted); overflow-wrap: anywhere; margin: 0; }
+.notes { margin-top: 1.5rem; color: var(--muted); max-width: 46rem; }
+.notes p { margin: 0 0 0.6rem; text-wrap: pretty; }
+
+footer { padding: 2.5rem 0 3.5rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.9375rem; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; justify-content: space-between; }
+
+@media (max-width: 52rem) {
+  .hero { grid-template-columns: 1fr; gap: 2.25rem; padding-top: 1.5rem; }
+  .grid, .dl { grid-template-columns: 1fr; }
+  .ladder { grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 0.25rem; }
+  .seal { width: 2.1rem; height: 2.1rem; font-size: 0.8rem; }
+  .ladder .nm { writing-mode: vertical-rl; font-size: 0.8125rem; }
+  section { padding: 3rem 0; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="#top"><img src="icon.png" alt="" width="36" height="36">群英會</a>
+    <nav aria-label="主選單"><ul>
+      <li><a href="#heroes">人物</a></li>
+      <li><a href="#features">功能</a></li>
+      <li><a href="#download">下載</a></li>
+      <li><a href="https://github.com/Cacao-s/QunYingHui">GitHub</a></li>
+    </ul></nav>
+  </header>
+
+  <main id="top">
+    <div class="hero">
+      <div>
+        <p class="eyebrow">象棋 × 三國</p>
+        <h1>群英會<small>跟三國名將下象棋，每一位都是不同強度、不同棋風的 AI</small></h1>
+        <p class="lede">從劉禪開始，一位一位打上去，最後面對曹操。贏強者加分多、贏弱者加分少，戰績都記在竹帛錄上。</p>
+        <div class="cta">
+          <a class="btn" href="#download">下載 v0.1.1</a>
+          <a class="btn ghost" href="#heroes">看九位對手</a>
+        </div>
+      </div>
+      <div class="board" aria-hidden="true">
+        <svg viewBox="0 0 450 500" xmlns="http://www.w3.org/2000/svg">
+          <g class="ln">
+            <path d="M25 25H425M25 75H425M25 125H425M25 175H425M25 225H425M25 275H425M25 325H425M25 375H425M25 425H425M25 475H425"/>
+            <path d="M25 25V475M425 25V475"/>
+            <path d="M75 25V225M125 25V225M175 25V225M225 25V225M275 25V225M325 25V225M375 25V225"/>
+            <path d="M75 275V475M125 275V475M175 275V475M225 275V475M275 275V475M325 275V475M375 275V475"/>
+            <path d="M175 25L275 125M275 25L175 125M175 375L275 475M275 375L175 475"/>
+          </g>
+          <rect x="26" y="226" width="398" height="48" fill="var(--board)"/>
+          <text class="river" x="125" y="251" text-anchor="middle" dominant-baseline="central">楚河</text>
+          <text class="river" x="325" y="251" text-anchor="middle" dominant-baseline="central">漢界</text>
+          <g class="drop"><circle class="pc b" cx="225" cy="25" r="22"/><text class="g" x="225" y="26">將</text></g>
+          <g class="drop"><circle class="pc b" cx="125" cy="175" r="22"/><text class="g" x="125" y="176">馬</text></g>
+          <g class="drop"><circle class="pc" cx="275" cy="325" r="22"/><text class="g r" x="275" y="326">炮</text></g>
+          <g class="drop"><circle class="pc" cx="225" cy="475" r="22"/><text class="g r" x="225" y="476">帥</text></g>
+          <g class="drop"><circle class="pc" cx="75" cy="425" r="22"/><text class="g r" x="75" y="426">車</text></g>
+        </svg>
+      </div>
+    </div>
+
+    <section id="heroes">
+      <h2>九位人物，由弱到強</h2>
+      <p class="sub">每位人物有自己的強度（算得多深、穩不穩）和棋風（攻或守、對和棋的態度、愛用的棋子、換子習慣、會不會棄子搶攻），還有台詞、認輸時機與思考節奏。起始分是讓他們彼此對弈量出來的。</p>
+      <ol class="ladder" aria-label="九位人物由弱到強">
+        <li><span class="seal">禪</span><span class="nm">劉禪</span><span class="step"></span></li>
+        <li><span class="seal">飛</span><span class="nm">張飛</span><span class="step"></span></li>
+        <li><span class="seal">布</span><span class="nm">呂布</span><span class="step"></span></li>
+        <li><span class="seal">羽</span><span class="nm">關羽</span><span class="step"></span></li>
+        <li><span class="seal">雲</span><span class="nm">趙雲</span><span class="step"></span></li>
+        <li><span class="seal">瑜</span><span class="nm">周瑜</span><span class="step"></span></li>
+        <li><span class="seal">懿</span><span class="nm">司馬懿</span><span class="step"></span></li>
+        <li><span class="seal">亮</span><span class="nm">諸葛亮</span><span class="step"></span></li>
+        <li><span class="seal">操</span><span class="nm">曹操</span><span class="step"></span></li>
+      </ol>
+      <div class="ladder-note"><span>新帳號從劉禪的 1500 分起</span><span>最終關主：曹操</span></div>
+    </section>
+
+    <section id="features">
+      <h2>下棋之外</h2>
+      <p class="sub">輸入名號就能開始，不用註冊。</p>
+      <div class="grid">
+        <article class="card">
+          <p class="tag">棋手</p>
+          <h3>名號即帳號</h3>
+          <p>密碼可以不填；有密碼的帳號，切換時才要輸入。重開程式自動回到上次的棋手。</p>
+        </article>
+        <article class="card">
+          <p class="tag">對局</p>
+          <h3>悔棋、讓子、重播</h3>
+          <p>悔棋、讓子（開局前在棋盤上點選要讓的子）、認輸。每盤自動保留，可以逐步重播、從任何一步重下。</p>
+        </article>
+        <article class="card">
+          <p class="tag">竹帛錄</p>
+          <h3>Elo 式積分榜</h3>
+          <p>所有帳號與人物同榜。讓子換算成積分差；悔棋、中途重下、點將出陣的對局不計分，刷不了分。</p>
+        </article>
+        <article class="card">
+          <p class="tag">點將出陣</p>
+          <h3>替你出戰</h3>
+          <p>選一位人物替自己出陣（例如曹操打曹操），按「下一步」一步一步看，不計分。</p>
+        </article>
+        <article class="card">
+          <p class="tag">自創對手</p>
+          <h3>自己調一位人物</h3>
+          <p>自己調參數與台詞，每句可從範本選、自己打或留空，建立前就顯示預估起始分。</p>
+        </article>
+        <article class="card">
+          <p class="tag">規則</p>
+          <h3>長將長捉判負</h3>
+          <ul>
+            <li>同一局面三次：長將、長捉或一將一捉判負，否則判和</li>
+            <li>六十回合沒有吃子判和</li>
+            <li>內建 10 條開局，AI 依攻守挑選</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section id="download">
+      <h2>下載 v0.1.1</h2>
+      <p class="sub">免安裝，下載後直接執行。</p>
+      <div class="dl">
+        <article class="card">
+          <h3>macOS</h3>
+          <p>Apple 晶片與 Intel 通用。</p>
+          <a class="btn" href="https://github.com/Cacao-s/QunYingHui/releases/download/v0.1.1/QunYingHui-v0.1.1-macos-universal.dmg">下載 macOS 版</a>
+          <p class="file">QunYingHui-v0.1.1-macos-universal.dmg</p>
+        </article>
+        <article class="card">
+          <h3>Windows</h3>
+          <p>單一 exe，直接執行。</p>
+          <a class="btn" href="https://github.com/Cacao-s/QunYingHui/releases/download/v0.1.1/QunYingHui-v0.1.1-windows-x64.exe">下載 Windows 版</a>
+          <p class="file">QunYingHui-v0.1.1-windows-x64.exe</p>
+        </article>
+      </div>
+      <div class="notes">
+        <p>macOS：App 有 Apple 開發者簽章，但還沒公證。第一次打開若被擋，到「系統設定 → 隱私權與安全性」按「強制打開」。資料庫在 <code>~/Library/Application Support/com.zeyanlin.qunyinghui/</code>。</p>
+        <p>Windows：資料庫 <code>qunyinghui.db</code> 建在 exe 同一個資料夾。</p>
+        <p><a href="https://github.com/Cacao-s/QunYingHui/releases/tag/v0.1.1">在 GitHub 查看 v0.1.1 發布頁</a></p>
+      </div>
+    </section>
+  </main>
+</div>
+<footer>
+  <div class="wrap">
+    <span>群英會 QunYingHui，使用 Tauri 2 與 Rust 打造</span>
+    <a href="https://github.com/Cacao-s/QunYingHui">github.com/Cacao-s/QunYingHui</a>
+  </div>
+</footer>
+</body>
+</html>
