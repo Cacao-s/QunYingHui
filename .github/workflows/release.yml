@@ -8,6 +8,8 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # A trial: builds, signs and notarizes everything, publishes nothing.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,7 +32,20 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Fails here rather than after the build when this repository cannot sign.
+      - name: The macOS app can be signed and notarized
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash .github/scripts/macos-notarize.sh check
+
       - name: Something to release since the previous tag
+        if: github.ref_type == 'tag'
         shell: bash
         run: |
           skip=(--exclude '*-*')
@@ -47,6 +62,7 @@ jobs:
           fi
 
       - name: Tag must match the app version
+        if: github.ref_type == 'tag'
         shell: bash
         run: |
           tag="${GITHUB_REF_NAME#v}"
@@ -71,6 +87,7 @@ jobs:
       contents: write
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      version: ${{ steps.plan.outputs.version }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -80,6 +97,7 @@ jobs:
       # Deleting a tag turns its release back into a draft, which the tags endpoint
       # cannot see, so look the release up in the full list (drafts included).
       - name: Create or reopen the release
+        if: github.ref_type == 'tag'
         run: |
           ids="$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
             --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id")"
@@ -108,8 +126,13 @@ jobs:
              "output": "target/universal-apple-darwin/release/bundle/macos/*.app"}
           ]
           EOF
-          prefix="$APP-${GITHUB_REF_NAME#v}-"
-          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' > uploaded.txt
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          prefix="$APP-$version-"
+          : > uploaded.txt
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' > uploaded.txt
+          fi
           sed 's/^/already uploaded: /' uploaded.txt
           matrix="$(jq -c --arg prefix "$prefix" --rawfile up uploaded.txt \
             '($up | split("\n")) as $done
@@ -146,32 +169,60 @@ jobs:
           workspaces: src-tauri
           save-if: false
 
+      - name: The certificate and the Apple ID work
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash ../.github/scripts/macos-notarize.sh check
+
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
 
       # Shipping profile as written in Cargo.toml (LTO on); only local builds turn it off.
       #
-      # macOS: the Tauri bundler imports APPLE_CERTIFICATE into a throwaway keychain and
-      # signs the .app with APPLE_SIGNING_IDENTITY (hardened runtime). The Windows build
-      # uses --no-bundle, so it never reads these. Secrets come from the Cacao-s org.
-      # Notarization is skipped (bundler logs a warning) until APPLE_ID, APPLE_PASSWORD
-      # and APPLE_TEAM_ID are added here. Only map secrets that exist: a missing secret
-      # is an empty env var, and the bundler treats empty as set and fails on it.
+      # macOS: the bundler imports APPLE_CERTIFICATE into its own throwaway keychain, signs
+      # with APPLE_SIGNING_IDENTITY, and notarizes and staples when APPLE_ID, APPLE_PASSWORD
+      # and APPLE_TEAM_ID are set. Secrets come from the Cacao-s org.
       - name: Build
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: cargo tauri build ${{ matrix.tauri-args }}
 
       # .app goes through ditto: zip drops the signature and extended attributes.
-      - name: Package and upload
+      - name: Package
+        id: package
         run: |
-          name="$APP-${GITHUB_REF_NAME#v}-${{ matrix.asset }}"
+          name="$APP-${{ needs.plan.outputs.version }}-${{ matrix.asset }}"
           set -- ${{ matrix.output }}
           [ -e "$1" ] || { echo "::error::no build output at ${{ matrix.output }}"; exit 1; }
           case "$1" in
             *.app) ditto -c -k --keepParent "$1" "$name" ;;
             *) cp "$1" "$name" ;;
           esac
-          gh release upload "$GITHUB_REF_NAME" "$name" --clobber
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      # The bundler only warns when it skips notarization.
+      - name: The app that ships is notarized
+        if: runner.os == 'macOS'
+        run: bash ../.github/scripts/macos-notarize.sh verify "${{ steps.package.outputs.name }}"
+
+      - uses: actions/upload-artifact@v7
+        if: github.ref_type != 'tag'
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: src-tauri/${{ steps.package.outputs.name }}
+          if-no-files-found: error
+
+      - name: Upload to the release
+        if: github.ref_type == 'tag'
+        run: gh release upload "$GITHUB_REF_NAME" "${{ steps.package.outputs.name }}" --clobber
