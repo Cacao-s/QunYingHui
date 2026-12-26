@@ -253,7 +253,7 @@ function markOngoing(view) {
 
 function accept(view) {
   markOngoing(view);
-  if (view.opponent_id !== currentId()) return false;
+  if (!state.game || view.id !== state.game.id) return false;
   state.game = view;
   if (view.line) state.line = view.line;
   return true;
@@ -342,7 +342,8 @@ async function startGame(color, handicap = []) {
   try {
     state.line = null;
     state.setup = null;
-    accept(await API.startGame(currentId(), color, handicap));
+    state.game = await API.startGame(currentId(), color, handicap);
+    accept(state.game);
     state.selected = null;
     state.resignArmed = false;
     render();
@@ -444,6 +445,23 @@ function gameLine(g) {
   return parts.join(' · ');
 }
 
+const FIRST_ROWS = 200;
+
+function fillLongList(node, items, make, empty) {
+  const box = node.closest('.chronicle-scroll');
+  const grow = (count) => {
+    const from = node.children.length;
+    node.append(...items.slice(from, from + count).map((item, i) => make(item, from + i)));
+  };
+  const before = node.children.length;
+  node.replaceChildren();
+  if (items.length) grow(Math.max(FIRST_ROWS, before));
+  else node.append(empty);
+  box.onscroll = () => {
+    if (node.children.length < items.length && box.scrollTop + box.clientHeight * 2 > box.scrollHeight) grow(node.children.length);
+  };
+}
+
 function renderReview(list) {
   const ongoingItem = (g) => el('li', { class: 'review-item' },
     el('span', { class: 'review-text' }, gameLine(g), el('small', { class: 'muted' }, ` ${g.started_at.slice(5, 16)} 開局`)),
@@ -461,7 +479,7 @@ function renderReview(list) {
   const fill = (id, items, make, empty) => $(id).replaceChildren(...(items.length ? items.map(make) : [el('li', { class: 'review-empty' }, empty)]));
   fill('review-branch', list.ongoing.filter((g) => !g.ranked), ongoingItem, '沒有進行中的覆局。');
   fill('review-ongoing', list.ongoing.filter((g) => g.ranked), ongoingItem, '沒有沒下完的棋。');
-  fill('review-done', list.finished, doneItem, '還沒有下完的棋。');
+  fillLongList($('review-done'), list.finished, doneItem, el('li', { class: 'review-empty' }, '還沒有下完的棋。'));
 }
 
 async function resumeGame(gameId) {
@@ -477,7 +495,7 @@ async function resumeGame(gameId) {
 
 function renderAnnals(scores) {
   const me = state.session ? state.session.user.id : null;
-  const rows = scores.map((g, index) => {
+  const row = (g, index) => {
     const who = g.seat_name ? `${g.seat_name}出陣（${g.user_name}）` : g.user_name;
     const detail = [g.player_color === 1 ? '執紅' : '執黑', g.reason];
     if (g.hand_share != null) detail.push(`親手 ${Math.round(g.hand_share * 100)}%`);
@@ -492,8 +510,8 @@ function renderAnnals(scores) {
       el('td', {}, el('span', { class: `badge ${g.result}` }, RESULT_TEXT[g.result])),
       el('td', { class: `num rating delta ${g.score >= 0 ? 'up' : 'down'}` }, `${g.score >= 0 ? '+' : '−'}${Math.abs(g.score)}`),
     );
-  });
-  $('annals-body').replaceChildren(...(rows.length ? rows : [el('tr', {}, el('td', { colspan: 4, class: 'muted' }, '還沒有下完的棋。'))]));
+  };
+  fillLongList($('annals-body'), scores, row, el('tr', {}, el('td', { colspan: 4, class: 'muted' }, '還沒有下完的棋。')));
 }
 
 function renderChronicle(entries) {
@@ -518,7 +536,10 @@ function renderChronicle(entries) {
   $('chronicle-body').replaceChildren(...rows);
 }
 
-$('open-menu').addEventListener('click', () => setMenu($('opponent-menu').hidden ? 'opponent' : null));
+$('open-menu').addEventListener('click', () => {
+  setMenu($('opponent-menu').hidden ? 'opponent' : null);
+  renderSidebar();
+});
 $('close-menu').addEventListener('click', () => setMenu(false));
 $('close-account').addEventListener('click', () => setMenu(false));
 $('open-account').addEventListener('click', async () => {
@@ -789,6 +810,7 @@ function renderSidebar() {
   if (!state.session) return;
   $('menu-current').textContent = persona(currentId()).name;
   $('me-name').textContent = state.session.user.name + (seatMode() ? `（${seatName()}出陣）` : '');
+  if ($('opponent-menu').hidden) return;
   const ongoing = new Set(state.session.ongoing);
   const items = opponents().map((hero) => {
     const t = tally(hero.id);
@@ -859,7 +881,10 @@ function renderHero() {
       ),
     );
   }
-  $('hero-card').replaceChildren(...children);
+  const card = $('hero-card');
+  const next = card.cloneNode(false);
+  next.append(...children);
+  if (!card.isEqualNode(next)) card.replaceChildren(...next.childNodes);
 }
 
 function renderStatus() {
@@ -938,27 +963,32 @@ function renderActions() {
   const actions = $('actions');
   const r = state.replay;
   if (r) {
-    const nav = [
-      ['⏮', 0, '回到開局'],
-      ['◀', r.step - 1, '上一步'],
-      ['▶', r.step + 1, '下一步'],
-      ['⏭', r.view.moves.length, '最後一步'],
-    ].map(([label, n, title]) => {
-      const b = el('button', { title, onclick: () => replayStep(n) }, label);
-      b.disabled = n < 0 || n > r.view.moves.length || n === r.step;
-      return b;
-    });
     const playing = !!r.timer;
-    const play = el('button', { class: 'primary', onclick: () => (playing ? (stopAutoplay(), render()) : startAutoplay()) }, playing ? '⏸ 暫停' : '▶ 自動播放');
-    const speeds = REPLAY_SPEEDS.map(([label, ms]) => el('button', { class: r.speed === ms ? 'active' : '', onclick: () => setReplaySpeed(ms) }, label));
-    actions.replaceChildren(
-      el('div', { class: 'row nav' }, ...nav),
-      el('div', { class: 'row speed' }, play, ...speeds),
-      el('div', { class: 'row' },
-        el('button', { onclick: branchHere, title: '從目前這一步另開一盤，不計分' }, '從這步覆局（不計分）'),
-        el('button', { onclick: () => { leaveReplay(); render(); } }, '返回'),
-      ),
-    );
+    const last = r.view.moves.length;
+    const nav = [
+      ['⏮', () => 0, '回到開局'],
+      ['◀', () => r.step - 1, '上一步'],
+      ['▶', () => r.step + 1, '下一步'],
+      ['⏭', () => last, '最後一步'],
+    ];
+    const controls = `${playing} ${r.speed}`;
+    if (r.controls !== controls) {
+      r.controls = controls;
+      const play = el('button', { class: 'primary', onclick: () => (playing ? (stopAutoplay(), render()) : startAutoplay()) }, playing ? '⏸ 暫停' : '▶ 自動播放');
+      const speeds = REPLAY_SPEEDS.map(([label, ms]) => el('button', { class: r.speed === ms ? 'active' : '', onclick: () => setReplaySpeed(ms) }, label));
+      actions.replaceChildren(
+        el('div', { class: 'row nav' }, ...nav.map(([label, to, title]) => el('button', { title, onclick: () => replayStep(to()) }, label))),
+        el('div', { class: 'row speed' }, play, ...speeds),
+        el('div', { class: 'row' },
+          el('button', { onclick: branchHere, title: '從目前這一步另開一盤，不計分' }, '從這步覆局（不計分）'),
+          el('button', { onclick: () => { leaveReplay(); render(); } }, '返回'),
+        ),
+      );
+    }
+    actions.querySelectorAll('.nav button').forEach((button, i) => {
+      const step = nav[i][1]();
+      button.disabled = step < 0 || step > last || step === r.step;
+    });
     return;
   }
   const game = state.game;
@@ -1008,27 +1038,32 @@ function renderMoves() {
   const list = $('move-list');
   const r = state.replay;
   const moves = r ? r.view.moves : state.game ? state.game.moves : [];
+  const cell = (k) => {
+    if (!moves[k]) return '<span class="mv"></span>';
+    const current = r && r.step === k + 1 ? 'current' : '';
+    return `<span class="mv ${k % 2 ? 'black' : 'red'} ${current}" data-step="${k + 1}">${moves[k].text}${moves[k].check ? '<b class="check-mark"> 將</b>' : ''}</span>`;
+  };
   const rows = [];
-  for (let i = 0; i < moves.length; i += 2) {
-    const cell = (k) => {
-      if (!moves[k]) return el('span', { class: 'mv' }, '');
-      const current = r && r.step === k + 1;
-      const node = el('span', { class: `mv ${k % 2 ? 'black' : 'red'} ${current ? 'current' : ''}` }, moves[k].text, moves[k].check ? el('b', { class: 'check-mark' }, ' 將') : null);
-      if (r) node.addEventListener('click', () => replayStep(k + 1));
-      return node;
-    };
-    rows.push(el('li', {}, cell(i), cell(i + 1)));
-  }
-  list.replaceChildren(...rows);
+  for (let i = 0; i < moves.length; i += 2) rows.push(`<li>${cell(i)}${cell(i + 1)}</li>`);
+  patch(list, rows);
   const current = list.querySelector('.current');
   if (current) current.scrollIntoView({ block: 'nearest' });
   else if (!r) list.scrollTop = list.scrollHeight;
 }
 
+$('move-list').addEventListener('click', (event) => {
+  const move = state.replay && event.target.closest('[data-step]');
+  if (move) replayStep(Number(move.dataset.step));
+});
+
+let recordOf = [];
 function renderRecord() {
   const session = state.session;
   if (!session) return;
   const hero = persona(currentId());
+  const inputs = [session.recent, session.tallies, session.opponents, hero.id, state.replay && state.replay.view.id];
+  if (inputs.every((value, i) => value === recordOf[i])) return;
+  recordOf = inputs;
   const t = tally(hero.id);
   const summary = el('p', {}, `對${hero.name}：`, el('b', {}, `${t.wins} 勝 ${t.losses} 負 ${t.draws} 和`));
   const recent = session.recent.length

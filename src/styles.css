@@ -291,8 +291,6 @@ button.wide { width: 100%; margin-top: 12px; }
 .status.win { color: var(--win); }
 .status.loss { color: var(--loss); }
 .status.draw { color: var(--draw); }
-.status.thinking::after { content: ""; display: inline-block; width: 1em; animation: dots 1.2s steps(4) infinite; overflow: hidden; vertical-align: bottom; }
-@keyframes dots { from { width: 0; } to { width: 1em; } }
 #ai-info { min-height: 1.5em; margin-bottom: 8px; }
 
 .move-list {
@@ -304,9 +302,9 @@ button.wide { width: 100%; margin-top: 12px; }
 }
 .move-list li { padding: 2px 0; }
 .move-list .mv { display: inline-block; min-width: 6em; }
-.move-list .mv.red { color: var(--piece-red); }
+.move-list .mv.red:not(.current) { color: var(--piece-red); }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .move-list .mv.red { color: var(--accent); }
+  :root:not([data-theme="light"]) .move-list .mv.red:not(.current) { color: var(--accent); }
 }
 
 .recent { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }

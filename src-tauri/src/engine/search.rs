@@ -133,6 +133,10 @@ impl Searcher {
         }
     }
 
+    pub fn for_play() -> Self {
+        Self::new(20)
+    }
+
     pub fn think(
         &mut self,
         pos: &mut Position,

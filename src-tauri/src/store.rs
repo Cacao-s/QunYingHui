@@ -2,7 +2,7 @@ use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
 use chrono::Local;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use crate::models::{GameListItem, GameRecord, GameRow, Tally, UserView};
 use crate::persona::{self, CustomSpec};
@@ -13,6 +13,14 @@ const LAST_USER_KEY: &str = "last_user_id";
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+pub fn begin(conn: &Connection) -> Res<Transaction<'_>> {
+    Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(err)
+}
+
+pub fn commit(tx: Transaction) -> Res<()> {
+    tx.commit().map_err(err)
 }
 
 fn now() -> String {
@@ -28,7 +36,7 @@ pub fn encode_moves(moves: &[u16]) -> String {
 }
 
 fn decode_moves(raw: &str) -> Vec<u16> {
-    raw.split_whitespace()
+    raw.split_ascii_whitespace()
         .filter_map(|m| m.parse().ok())
         .collect()
 }

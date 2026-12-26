@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::engine::board::Position;
+use crate::engine::board::material_after;
 use crate::game;
 use crate::persona;
 use crate::store::{self, Res};
@@ -186,11 +186,13 @@ pub struct Chronicle {
 }
 
 impl Chronicle {
-    pub fn score_of(&self, game_id: i64) -> Option<i32> {
-        self.scores
-            .iter()
-            .find(|s| s.game_id == game_id)
-            .map(|s| s.score)
+    pub fn by_game(&self) -> HashMap<i64, i32> {
+        self.scores.iter().map(|s| (s.game_id, s.score)).collect()
+    }
+
+    #[cfg(test)]
+    fn score_of(&self, game_id: i64) -> Option<i32> {
+        self.by_game().get(&game_id).copied()
     }
 }
 
@@ -263,10 +265,6 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
             },
             None => None,
         };
-        let mut pos = Position::start_without(&game.handicap);
-        for &m in &game.moves {
-            pos.make(m);
-        }
         let outcome = match game.result.as_str() {
             "win" => 1.0,
             "loss" => 0.0,
@@ -274,7 +272,7 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
         };
         let facts = GameFacts {
             outcome,
-            margin: pos.material * game.player_color as i32,
+            margin: material_after(&game.handicap, &game.moves) * game.player_color as i32,
             decisive: is_decisive(&game.reason),
             plies: game.moves.len(),
         };
@@ -361,6 +359,7 @@ pub fn compute(conn: &Connection) -> Res<Chronicle> {
 mod tests {
     use super::*;
     use crate::db;
+    use crate::engine::board::Position;
 
     fn facts(outcome: f64) -> GameFacts {
         GameFacts {
@@ -495,6 +494,25 @@ mod tests {
             moves.push(m);
         }
         moves
+    }
+
+    #[test]
+    fn material_after_a_game_is_what_the_moves_leave() {
+        for removed in [vec![], vec![81], vec![1, 7]] {
+            let mut pos = Position::start_without(&removed);
+            let mut moves = Vec::new();
+            for i in 0..200 {
+                let legal = pos.legal_moves();
+                if legal.is_empty() {
+                    break;
+                }
+                let m = legal[i * 7 % legal.len()];
+                pos.make(m);
+                moves.push(m);
+                assert_eq!(material_after(&removed, &moves), pos.material);
+            }
+            assert!(moves.len() > 40 && pos.counts != Position::start().counts);
+        }
     }
 
     fn seat_game(conn: &Connection, user: i64, result: &str, hand: &[usize]) -> i64 {

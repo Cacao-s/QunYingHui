@@ -348,6 +348,19 @@ pub struct Position {
     hist: Vec<Undo>,
 }
 
+pub fn material_after(removed: &[usize], moves: &[Move]) -> i32 {
+    let mut sq = Position::start_without(removed).sq;
+    for &m in moves {
+        sq[to_sq(m)] = sq[from_sq(m)];
+        sq[from_sq(m)] = 0;
+    }
+    sq.iter()
+        .enumerate()
+        .filter(|&(_, &p)| p != 0)
+        .map(|(s, &p)| piece_value(p, s))
+        .sum()
+}
+
 impl Position {
     pub fn start() -> Self {
         Self::from_board(START, RED)

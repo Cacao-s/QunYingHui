@@ -36,6 +36,20 @@ const API = {
   resign: () => invoke('resign'),
 };
 
+function patch(parent, items) {
+  const before = parent.items || [];
+  if (!before.length) {
+    parent.innerHTML = items.join('');
+  } else {
+    items.forEach((html, i) => {
+      if (i >= before.length) parent.insertAdjacentHTML('beforeend', html);
+      else if (html !== before[i]) parent.children[i].outerHTML = html;
+    });
+    while (parent.children.length > items.length) parent.lastElementChild.remove();
+  }
+  parent.items = items;
+}
+
 let toastTimer = null;
 function toast(message) {
   const node = document.getElementById('toast');

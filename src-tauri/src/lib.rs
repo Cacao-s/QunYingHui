@@ -7,6 +7,8 @@ mod models;
 mod persona;
 mod ranking;
 mod store;
+#[cfg(all(test, not(windows)))]
+mod stress;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -41,7 +43,7 @@ pub fn run() {
                 app,
                 AppState {
                     conn: Mutex::new(conn),
-                    searcher: Mutex::new(Searcher::new(20)),
+                    searcher: Mutex::new(Some(Searcher::for_play())),
                 },
             );
             Ok(())

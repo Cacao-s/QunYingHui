@@ -49,57 +49,40 @@ const Board = (() => {
     return parts.join('');
   }
 
-  const GRID = grid();
+  const LAYERS = `${grid()}<g class="marks"></g><g class="pieces"></g><g class="targets"></g>`;
+
+  function pieceAt(piece, square, flipped, classes) {
+    const [r, c] = display(square, flipped);
+    const red = piece > 0;
+    const name = (red ? RED_NAMES : BLACK_NAMES)[Math.abs(piece)];
+    return `<g class="piece ${classes}${red ? 'red' : 'black'}" transform="translate(${x(c)} ${y(r)})">` +
+      '<circle class="disc" r="26"/><circle class="ring" r="21.5"/>' +
+      `<text dy="0.36em">${name}</text></g>`;
+  }
 
   function render(svg, opts) {
     const board = opts.board || START;
     const flipped = !!opts.flipped;
-    const parts = [GRID];
+    const ghosts = opts.ghosts || [];
+    if (!svg.querySelector('.pieces')) svg.innerHTML = LAYERS;
 
-    if (opts.lastMove) {
-      for (const square of opts.lastMove) {
-        const [r, c] = display(square, flipped);
-        parts.push(`<rect class="last" x="${x(c) - 29}" y="${y(r) - 29}" width="58" height="58" rx="8"/>`);
-      }
-    }
-
-    for (const square of opts.ghosts || []) {
-      const piece = START[square];
+    patch(svg.querySelector('.marks'), (opts.lastMove || []).map((square) => {
       const [r, c] = display(square, flipped);
-      const red = piece > 0;
-      const name = (red ? RED_NAMES : BLACK_NAMES)[Math.abs(piece)];
-      parts.push(
-        `<g class="piece ghost ${red ? 'red' : 'black'}" transform="translate(${x(c)} ${y(r)})">` +
-          '<circle class="disc" r="26"/><circle class="ring" r="21.5"/>' +
-          `<text dy="0.36em">${name}</text></g>`,
-      );
-    }
+      return `<rect class="last" x="${x(c) - 29}" y="${y(r) - 29}" width="58" height="58" rx="8"/>`;
+    }));
 
-    board.forEach((piece, square) => {
-      if (!piece) return;
+    patch(svg.querySelector('.pieces'), board.map((piece, square) => {
+      if (ghosts.includes(square)) return pieceAt(START[square], square, flipped, 'ghost ');
+      if (!piece) return '<g></g>';
+      return pieceAt(piece, square, flipped, `${square === opts.selected ? 'selected ' : ''}${square === opts.checkSquare ? 'checked ' : ''}`);
+    }));
+
+    patch(svg.querySelector('.targets'), (opts.targets || []).map((square) => {
       const [r, c] = display(square, flipped);
-      const red = piece > 0;
-      const name = (red ? RED_NAMES : BLACK_NAMES)[Math.abs(piece)];
-      const classes = ['piece', red ? 'red' : 'black'];
-      if (square === opts.selected) classes.push('selected');
-      if (square === opts.checkSquare) classes.push('checked');
-      parts.push(
-        `<g class="${classes.join(' ')}" transform="translate(${x(c)} ${y(r)})">` +
-          '<circle class="disc" r="26"/><circle class="ring" r="21.5"/>' +
-          `<text dy="0.36em">${name}</text></g>`,
-      );
-    });
-
-    for (const square of opts.targets || []) {
-      const [r, c] = display(square, flipped);
-      if (board[square]) {
-        parts.push(`<circle class="target capture" cx="${x(c)}" cy="${y(r)}" r="29"/>`);
-      } else {
-        parts.push(`<circle class="target" cx="${x(c)}" cy="${y(r)}" r="8"/>`);
-      }
-    }
-
-    svg.innerHTML = parts.join('');
+      return board[square]
+        ? `<circle class="target capture" cx="${x(c)}" cy="${y(r)}" r="29"/>`
+        : `<circle class="target" cx="${x(c)}" cy="${y(r)}" r="8"/>`;
+    }));
   }
 
   function squareAt(svg, event, flipped) {
